@@ -1,0 +1,218 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface DesktopModeState {
+  clickThrough: boolean;
+  layoutLocked: boolean;
+  particlesEnabled: boolean;
+}
+
+export interface FullscreenStatePayload {
+  isFullscreen: boolean;
+}
+
+export interface ImportedWallpaper {
+  path: string;
+  fileName: string;
+  kind: "image" | "video";
+  canSyncSystem: boolean;
+}
+
+const EVENT_DESKTOP_STATE_CHANGED = "desktop-state-changed";
+const EVENT_FULLSCREEN_STATE_CHANGED = "fullscreen-state-changed";
+const EVENT_OPEN_SETTINGS = "open-settings-panel";
+const BROWSER_STORE_KEY = "cozydesk_store_v1";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function toAssetUrl(filePath: string): string {
+  if (!isTauriRuntime()) {
+    return filePath;
+  }
+  return convertFileSrc(filePath);
+}
+
+export async function fetchDesktopState(): Promise<DesktopModeState> {
+  if (!isTauriRuntime()) {
+    return { clickThrough: false, layoutLocked: true, particlesEnabled: true };
+  }
+  return invoke<DesktopModeState>("get_desktop_state");
+}
+
+export async function fetchFullscreenState(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return invoke<boolean>("get_fullscreen_state");
+}
+
+export async function setNativeClickThrough(
+  enabled: boolean,
+): Promise<DesktopModeState> {
+  if (!isTauriRuntime()) {
+    return {
+      clickThrough: enabled,
+      layoutLocked: true,
+      particlesEnabled: true,
+    };
+  }
+  return invoke<DesktopModeState>("set_click_through", { enabled });
+}
+
+export async function setNativeLayoutLocked(
+  locked: boolean,
+): Promise<DesktopModeState> {
+  if (!isTauriRuntime()) {
+    return {
+      clickThrough: false,
+      layoutLocked: locked,
+      particlesEnabled: true,
+    };
+  }
+  return invoke<DesktopModeState>("set_layout_locked", { locked });
+}
+
+export async function setNativeParticlesEnabled(
+  enabled: boolean,
+): Promise<DesktopModeState> {
+  if (!isTauriRuntime()) {
+    return {
+      clickThrough: false,
+      layoutLocked: true,
+      particlesEnabled: enabled,
+    };
+  }
+  return invoke<DesktopModeState>("set_particles_enabled", { enabled });
+}
+
+export async function reapplyNativeDesktopBottom(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>("reapply_desktop_bottom");
+}
+
+export async function pickAndImportWallpaper(): Promise<ImportedWallpaper | null> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在桌面客户端中导入本地壁纸文件");
+  }
+  return invoke<ImportedWallpaper | null>("pick_and_import_wallpaper");
+}
+
+export async function syncNativeSystemWallpaper(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>("sync_system_wallpaper", { path });
+}
+
+export async function subscribeDesktopState(
+  handler: (state: DesktopModeState) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<DesktopModeState>(EVENT_DESKTOP_STATE_CHANGED, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeFullscreenState(
+  handler: (payload: FullscreenStatePayload) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<FullscreenStatePayload>(
+    EVENT_FULLSCREEN_STATE_CHANGED,
+    (event) => {
+      handler(event.payload);
+    },
+  );
+}
+
+export async function subscribeOpenSettings(
+  handler: () => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<void>(EVENT_OPEN_SETTINGS, () => {
+    handler();
+  });
+}
+
+export async function loadStoreData<T>(): Promise<T | null> {
+  if (!isTauriRuntime()) {
+    const raw = window.localStorage.getItem(BROWSER_STORE_KEY);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+  return invoke<T | null>("load_store");
+}
+
+export async function saveStoreData<T>(data: T): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.localStorage.setItem(BROWSER_STORE_KEY, JSON.stringify(data));
+    return;
+  }
+  await invoke<void>("save_store", { data });
+}
+
+export async function fetchAutostartEnabled(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return invoke<boolean>("get_autostart_enabled");
+}
+
+export async function setNativeAutostartEnabled(
+  enabled: boolean,
+): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return enabled;
+  }
+  return invoke<boolean>("set_autostart_enabled", { enabled });
+}
+
+export async function sendGentleNotification(
+  title: string,
+  body: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      new Notification(title, { body });
+    }
+    return;
+  }
+  await invoke<void>("send_gentle_notification", { title, body });
+}
+
+export async function exportStoreBackup<T>(data: T): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "cozydesk-backup.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    return "cozydesk-backup.json";
+  }
+  return invoke<string | null>("export_store_backup", { data });
+}
+
+export async function importStoreBackup<T>(): Promise<T | null> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在桌面客户端中导入 JSON 备份文件");
+  }
+  return invoke<T | null>("import_store_backup");
+}

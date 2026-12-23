@@ -1,0 +1,184 @@
+use std::path::Path;
+
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
+use tauri_plugin_notification::NotificationExt;
+
+use crate::error::DesktopError;
+use crate::state::{
+    AppState, DesktopModeState, MAIN_WINDOW_LABEL, apply_click_through, apply_layout_locked,
+    apply_particles_enabled,
+};
+use crate::storage;
+use crate::wallpaper::{self, ImportedWallpaper};
+use crate::win_desktop;
+
+/// Toggles native click-through mode (`WS_EX_TRANSPARENT`).
+#[tauri::command]
+pub fn set_click_through(app: AppHandle, enabled: bool) -> Result<DesktopModeState, DesktopError> {
+    apply_click_through(&app, enabled)
+}
+
+/// Toggles layout lock mode between locked viewing and unlocked editing.
+#[tauri::command]
+pub fn set_layout_locked(app: AppHandle, locked: bool) -> Result<DesktopModeState, DesktopError> {
+    apply_layout_locked(&app, locked)
+}
+
+/// Toggles ambient background particle animations.
+#[tauri::command]
+pub fn set_particles_enabled(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<DesktopModeState, DesktopError> {
+    apply_particles_enabled(&app, enabled)
+}
+
+/// Returns the current CozyDesk desktop interaction modes.
+#[tauri::command]
+pub fn get_desktop_state(state: State<'_, AppState>) -> Result<DesktopModeState, DesktopError> {
+    state.snapshot()
+}
+
+/// Returns whether a fullscreen foreground application is currently covering a monitor.
+#[tauri::command]
+pub fn get_fullscreen_state(state: State<'_, AppState>) -> bool {
+    state.is_fullscreen_occluded()
+}
+
+/// Re-attaches the main window to the desktop owner layer, work-area bounds, and `HWND_BOTTOM`.
+#[tauri::command]
+pub fn reapply_desktop_bottom(app: AppHandle) -> Result<(), DesktopError> {
+    let window = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| DesktopError::WindowNotFound(MAIN_WINDOW_LABEL.to_owned()))?;
+    win_desktop::reapply_desktop_bottom(&window)
+}
+
+/// Reads persisted CozyDesk journal data from `%APPDATA%\CozyDesk\store.json`.
+#[tauri::command]
+pub fn load_store(app: AppHandle) -> Result<Option<Value>, DesktopError> {
+    storage::load_store(&app)
+}
+
+/// Writes CozyDesk journal data atomically to `%APPDATA%\CozyDesk\store.json`.
+#[tauri::command]
+pub fn save_store(app: AppHandle, data: Value) -> Result<(), DesktopError> {
+    storage::save_store(&app, &data)
+}
+
+/// Opens a native file dialog to pick an image (PNG/JPG/WebP) or video (MP4/WebM)
+/// and copies it into `%APPDATA%\CozyDesk\wallpapers`.
+#[tauri::command]
+pub async fn pick_and_import_wallpaper(
+    app: AppHandle,
+) -> Result<Option<ImportedWallpaper>, DesktopError> {
+    let dest_dir = wallpaper::resolve_wallpapers_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(selected) = wallpaper::pick_wallpaper_file_dialog()? else {
+            return Ok(None);
+        };
+        let imported = wallpaper::import_wallpaper_from_path(&selected, &dest_dir)?;
+        Ok(Some(imported))
+    })
+    .await
+    .map_err(|err| DesktopError::Wallpaper {
+        operation: "spawn_blocking",
+        detail: err.to_string(),
+    })?
+}
+
+/// Synchronizes the Windows static desktop wallpaper to an imported image inside
+/// `%APPDATA%\CozyDesk\wallpapers` via `SystemParametersInfoW`.
+#[tauri::command]
+pub fn sync_system_wallpaper(app: AppHandle, path: String) -> Result<(), DesktopError> {
+    let managed_dir = wallpaper::resolve_wallpapers_dir(&app)?;
+    let validated = wallpaper::validate_managed_wallpaper_path(Path::new(&path), &managed_dir)?;
+    win_desktop::set_system_wallpaper(&validated)
+}
+
+/// Queries whether CozyDesk is configured to launch automatically at login.
+#[tauri::command]
+pub fn get_autostart_enabled(app: AppHandle) -> Result<bool, DesktopError> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|err| DesktopError::System {
+            operation: "autostart.is_enabled",
+            detail: err.to_string(),
+        })
+}
+
+/// Enables or disables launch-at-login via `tauri-plugin-autostart`.
+#[tauri::command]
+pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, DesktopError> {
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    result.map_err(|err| DesktopError::System {
+        operation: "autostart.set_enabled",
+        detail: err.to_string(),
+    })?;
+    manager.is_enabled().map_err(|err| DesktopError::System {
+        operation: "autostart.is_enabled",
+        detail: err.to_string(),
+    })
+}
+
+/// Displays a gentle native OS notification (used when Pomodoro sessions finish).
+#[tauri::command]
+pub fn send_gentle_notification(
+    app: AppHandle,
+    title: String,
+    body: String,
+) -> Result<(), DesktopError> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|err| DesktopError::System {
+            operation: "notification.show",
+            detail: err.to_string(),
+        })
+}
+
+/// Opens a native save dialog and writes a JSON backup snapshot of CozyDesk data.
+#[tauri::command]
+pub async fn export_store_backup(data: Value) -> Result<Option<String>, DesktopError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(target_path) = storage::pick_backup_export_dialog()? else {
+            return Ok(None);
+        };
+        storage::save_store_to_path(&target_path, &data)?;
+        Ok(Some(target_path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|err| DesktopError::Storage {
+        operation: "export_spawn_blocking",
+        detail: err.to_string(),
+    })?
+}
+
+/// Opens a native open dialog, validates the selected JSON backup, writes it to
+/// `%APPDATA%\CozyDesk\store.json`, and returns the parsed object.
+#[tauri::command]
+pub async fn import_store_backup(app: AppHandle) -> Result<Option<Value>, DesktopError> {
+    let store_path = storage::resolve_store_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(source_path) = storage::pick_backup_import_dialog()? else {
+            return Ok(None);
+        };
+        let parsed = storage::load_backup_from_path(&source_path)?;
+        storage::save_store_to_path(&store_path, &parsed)?;
+        Ok(Some(parsed))
+    })
+    .await
+    .map_err(|err| DesktopError::Storage {
+        operation: "import_spawn_blocking",
+        detail: err.to_string(),
+    })?
+}

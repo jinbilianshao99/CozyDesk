@@ -1,0 +1,44 @@
+# CozyDesk 架构决策记录（DECISIONS）
+
+## ADR-001：采用 `GWLP_HWNDPARENT` + 窗口子类化实现桌面置底与 `Win + D` 保活
+- **背景**：Windows 桌面组件常见方案有两种：（A）`SetParent` 嵌入 `WorkerW` 壁纸层（位于桌面图标下方）；（B）将桌面壳层窗口（`Progman` 或承载 `SHELLDLL_DefView` 的 `WorkerW`）设置为 top-level window 的 owner（`GWLP_HWNDPARENT`），并拦截 `WM_WINDOWPOSCHANGING` 维持 `HWND_BOTTOM`、拦截 `SC_MINIMIZE` 防止被最小化。
+- **决策**：采用方案 B。
+- **原因**：
+  1. CozyDesk 的核心要求是按 `Win + D` 返回桌面后卡片依然**可见且可点击交互**；若 `SetParent` 到跨进程 `WorkerW` 下，WebView2 子窗口通常被桌面图标层拦截鼠标输入且易出现焦点/渲染异常。
+  2. `GWLP_HWNDPARENT` 仅建立窗口所有权而非父子裁剪，既让窗口跟随桌面层不被 `Win + D` 收起，又完整保留 Chromium WebView2 的透明渲染、点击与键盘输入能力。
+- **风险与缓解**：部分 Explorer 重启或分辨率切换场景可能改变工作区或桌面窗口句柄；因此提供 `WM_DISPLAYCHANGE` / `WM_SETTINGCHANGE(SPI_SETWORKAREA)` 自动重定位，以及托盘菜单“重新贴合桌面底层”入口。
+
+## ADR-002：切换 `WS_EX_TRANSPARENT` 时谨慎处理 `WS_EX_LAYERED`
+- **背景**：WebView2 在 Tauri v2 透明窗口下通常依赖 DirectComposition (`WS_EX_NOREDIRECTIONBITMAP`)。盲目叠加 `WS_EX_LAYERED` 可能导致透明区域发黑或渲染异常。
+- **决策**：在 `compute_click_through_ex_style` 中，仅在 `WS_EX_NOREDIRECTIONBITMAP` 未置位时补加 `WS_EX_LAYERED`，启用/关闭穿透仅切换 `WS_EX_TRANSPARENT` 位。
+- **风险与缓解**：如在特定 Windows 10/11 驱动环境下穿透点击未生效，可在 Phase 2 结合 `SetWindowRgn` 或 `WM_NCHITTEST` 进行补充验证。
+
+## ADR-003：前端技术栈与样式版本锁定
+- **决策**：采用 React 18.3.1 + TailwindCSS 3.4.19 + Framer Motion 11.18.2 + Zustand 5.1.1 + `lunar-javascript` 1.7.9 + Vite 6.4.6。
+- **原因**：满足用户指定 React 18 与 Tailwind 配置要求；Tailwind v3 对显式 `tailwind.config.ts` token 映射最直观稳定；Framer Motion 11 对 React 18 兼容性成熟。
+
+## ADR-004：Phase 1 CSP 配置设为 `null`
+- **决策**：`tauri.conf.json` 中暂时设置 `"csp": null` 以便开发期顺利加载 Google Fonts（`Fredoka`/`Quicksand`）与内联 SVG 纸张噪点。
+- **后续计划**：在发布前（Phase 3/打包阶段）改为显式白名单 CSP 或将字体文件内置离线打包，消除外部 CDN 依赖。
+
+## ADR-005：本地 JSON 原子持久化（`%APPDATA%\CozyDesk\store.json`）
+- **背景**：Phase 2 需要可靠地保存月历打卡、计划进度、待办与多张备忘录，并在重启后完整恢复。
+- **决策**：在 Rust 层 `src-tauri/src/storage.rs` 中直接读写 `%APPDATA%\CozyDesk\store.json`（`APPDATA` 缺失时回退至 Tauri `app_data_dir()`），使用 `store.json.tmp` 写入后再 `rename` 的原子替换策略，并限制单文件最大 10 MiB；遇到损坏 JSON 自动重命名为 `.corrupt.<timestamp>.bak` 备份后恢复空状态。
+- **前端配合**：Zustand store 在状态变更后做 500ms 防抖保存，并在便签 `onBlur` 与 `beforeunload` 时立即 `flushSave()`，减少频繁磁盘 I/O 且避免关闭瞬间丢数据。
+- **替代方案**：SQLite 对于当前轻量个人手账数据规模较重，JSON 更便于用户备份、查看与迁移；如后续数据量增大可无痛升级。
+
+## ADR-006：壁纸导入隔离、全屏自动暂停与 `react-rnd` 排版存储
+- **背景**：Phase 3 引入本地图片/视频壁纸、全屏节能暂停、系统静态壁纸同步及自由拖拽排版。
+- **决策**：
+  1. 启用 Tauri v2 `protocol-asset` 并将 `assetProtocol.scope` 严格限定为 `["$APPDATA/CozyDesk/wallpapers/**"]`。通过 Win32 `GetOpenFileNameW` 导入的媒体先校验扩展名与大小，再以安全文件名复制进托管目录；`sync_system_wallpaper` 仅允许同步该托管目录内的文件（`canonicalize` 前缀校验），并自动剥离 `\\?\` 前缀后调用 `SystemParametersInfoW(SPI_SETDESKWALLPAPER)`。
+  2. 新增独立后台线程每 1500ms 检测 `GetForegroundWindow()` 是否覆盖所属显示器（排除自身窗口与 `Progman`/`WorkerW`/`Shell_TrayWnd` 等壳层窗口），状态变更时推送 `"fullscreen-state-changed"` 事件，前端同步暂停 Canvas `requestAnimationFrame` 与循环视频播放。
+  3. 使用 `react-rnd` 实现 16px 网格吸附的自由拖拽与缩放，拖拽把手限定在编辑态顶栏 `.cozy-rnd-drag-handle` 以免干扰卡片内文字编辑与星级点击；`(x, y, w, h, opacity, visible)` 写入同一份 `store.json` 并与 Phase 2 旧数据完全向后兼容。
+
+## ADR-007：开机自启、柔和系统通知、备份恢复与分包打包
+- **插件选型**：
+  - 引入 `tauri-plugin-autostart = "2.7"`，通过受控 Rust command（`get_autostart_enabled` / `set_autostart_enabled`）暴露给设置面板。
+  - 引入 `tauri-plugin-notification = "2.8"`，用于番茄钟专注/休息结束时弹出柔和系统通知。
+- **备份导入安全策略**：用户通过 `GetOpenFileNameW` 选择的 JSON 备份由 `load_backup_from_path` 严格校验（文件存在、≤10 MiB、合法 JSON 对象），**不会修改或删除用户源文件**；校验通过后再原子写入 `%APPDATA%\CozyDesk\store.json` 并通知前端经 `normalizeLoadedData` 刷新。
+- **性能优化**：
+  - Vite `manualChunks` 将 `react`/`react-dom`/`react-rnd`/`zustand`、`framer-motion`、`lunar-javascript` 拆分为独立 vendor chunk，消除单文件超 500kB 告警。
+  - `PomodoroWidget` 仅在运行态挂载 CSS 热气动画与 `250ms` 计时器；`CountdownWidget` 无后台定时器；`WallpaperCanvas` 在关闭或全屏时完全停止 `requestAnimationFrame`。

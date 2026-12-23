@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Frontend build output
+dist/
+dist-ssr/
+
+# Rust / Tauri build output
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor local state
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Local environment overrides
+.env.local
+.env.*.local

@@ -1,0 +1,199 @@
+import { motion } from "framer-motion";
+import {
+  CheckCircle2,
+  CloudOff,
+  Eye,
+  EyeOff,
+  Layers,
+  Loader2,
+  Lock,
+  PauseCircle,
+  Settings,
+  Sparkles,
+  Unlock,
+} from "lucide-react";
+import { useDesktopStore } from "../stores/desktopStore";
+import { useJournalStore } from "../stores/journalStore";
+
+export function ModeIndicatorBar() {
+  const {
+    clickThrough,
+    layoutLocked,
+    particlesEnabled,
+    isFullscreenPaused,
+    isTauri,
+    isSyncing,
+    errorMessage,
+    lastActionText,
+    toggleClickThrough,
+    toggleLayoutLocked,
+    setSettingsOpen,
+    reapplyDesktopBottom,
+    clearError,
+  } = useDesktopStore();
+
+  const saveStatus = useJournalStore((state) => state.saveStatus);
+  const saveError = useJournalStore((state) => state.saveError);
+
+  return (
+    <motion.header
+      initial={{ opacity: 0, y: -12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: "easeOut" }}
+      className="fixed top-4 right-4 z-30 w-[calc(65%-32px)] cozy-paper-pill px-4 py-2 flex flex-col gap-1"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Brand */}
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-xl bg-cozy-sakura/80 border border-cozy-border flex items-center justify-center shadow-journal-sm">
+            <Sparkles className="w-4 h-4 text-cozy-coral" strokeWidth={2.2} />
+          </div>
+          <div className="leading-tight">
+            <h1 className="font-display text-sm font-semibold text-cozy-cocoa tracking-wide flex items-center gap-1.5">
+              CozyDesk
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-cozy-beige text-cozy-latte border border-cozy-border">
+                v0.4
+              </span>
+            </h1>
+            <p className="text-[10px] text-cozy-latte truncate max-w-[200px]">
+              {lastActionText}
+            </p>
+          </div>
+        </div>
+
+        {/* Status pills */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium">
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+              clickThrough
+                ? "bg-cozy-sky/15 border-cozy-sky/40 text-cozy-sky"
+                : "bg-cozy-sakura/55 border-cozy-peach/45 text-cozy-cocoa"
+            }`}
+          >
+            {clickThrough ? (
+              <EyeOff className="w-3 h-3" />
+            ) : (
+              <Eye className="w-3 h-3 text-cozy-peach" />
+            )}
+            {clickThrough ? "穿透" : "交互"}
+          </span>
+
+          {isFullscreenPaused && particlesEnabled && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-cozy-star/30 border-cozy-star-stroke/45 text-cozy-cocoa">
+              <PauseCircle className="w-3 h-3 text-cozy-star-stroke" />
+              全屏节能
+            </span>
+          )}
+
+          <span
+            title={
+              saveError ??
+              (isTauri
+                ? "自动防抖写入 %APPDATA%\\CozyDesk\\store.json"
+                : "浏览器预览模式写入 localStorage")
+            }
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+              saveStatus === "error"
+                ? "bg-cozy-coral/12 border-cozy-coral/35 text-cozy-coral"
+                : saveStatus === "saving"
+                  ? "bg-cozy-star/30 border-cozy-star-stroke/45 text-cozy-cocoa"
+                  : "bg-cozy-mint border-cozy-mint-border text-cozy-cocoa"
+            }`}
+          >
+            {saveStatus === "saving" ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin text-cozy-star-stroke" />
+                保存中
+              </>
+            ) : saveStatus === "error" ? (
+              <>
+                <CloudOff className="w-3 h-3" />
+                失败
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-3 h-3 text-cozy-sage" />
+                已保存
+              </>
+            )}
+          </span>
+        </div>
+
+        {/* Action buttons */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-cozy-paper hover:bg-cozy-sakura/55 text-cozy-cocoa border border-cozy-border transition-colors"
+          >
+            <Settings className="w-3 h-3 text-cozy-peach" />
+            壁纸与设置
+          </button>
+
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={() => void toggleLayoutLocked(!layoutLocked)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-cozy-beige hover:bg-cozy-sakura/70 text-cozy-cocoa border border-cozy-border transition-colors disabled:opacity-60"
+          >
+            {layoutLocked ? (
+              <>
+                <Unlock className="w-3 h-3" />
+                解锁排版
+              </>
+            ) : (
+              <>
+                <Lock className="w-3 h-3" />
+                锁定排版
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={() => void toggleClickThrough(!clickThrough)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-cozy-peach hover:bg-cozy-coral text-cozy-paper border border-cozy-peach shadow-journal-sm transition-colors disabled:opacity-60"
+          >
+            {clickThrough ? (
+              <>
+                <Eye className="w-3 h-3" />
+                关穿透
+              </>
+            ) : (
+              <>
+                <EyeOff className="w-3 h-3" />
+                开穿透
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={() => void reapplyDesktopBottom()}
+            title="重新贴合桌面底层 (HWND_BOTTOM)"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-medium bg-cozy-paper hover:bg-cozy-beige text-cozy-latte border border-cozy-border transition-colors disabled:opacity-60"
+          >
+            <Layers className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      {(errorMessage || saveError) && (
+        <div className="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1 rounded-xl bg-cozy-coral/12 border border-cozy-coral/35 text-cozy-coral">
+          <span className="truncate">{errorMessage ?? saveError}</span>
+          {errorMessage && (
+            <button
+              type="button"
+              onClick={clearError}
+              className="underline font-medium shrink-0"
+            >
+              关闭
+            </button>
+          )}
+        </div>
+      )}
+    </motion.header>
+  );
+}

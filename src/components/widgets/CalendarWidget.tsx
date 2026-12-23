@@ -1,0 +1,510 @@
+import { useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { HolidayUtil, Solar } from "lunar-javascript";
+import { JournalCard } from "../JournalCard";
+import {
+  CALENDAR_STAMPS,
+  CalendarStampSvg,
+  RibbonBowSticker,
+} from "../HandDrawnStickers";
+import { useDesktopStore } from "../../stores/desktopStore";
+import {
+  useJournalStore,
+  type StickerStampId,
+} from "../../stores/journalStore";
+
+const ENGLISH_MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"] as const;
+
+interface CalendarDayCell {
+  dateKey: string;
+  year: number;
+  month: number;
+  day: number;
+  inCurrentMonth: boolean;
+  isToday: boolean;
+  isWeekend: boolean;
+  lunarLabel: string;
+  labelKind: "normal" | "jieqi" | "holiday" | "first";
+  holidayTag: "休" | "班" | null;
+  holidayName: string | null;
+}
+
+function toDateKey(year: number, month: number, day: number): string {
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function buildCalendarGrid(year: number, month: number): CalendarDayCell[] {
+  const today = new Date();
+  const todayKey = toDateKey(
+    today.getFullYear(),
+    today.getMonth() + 1,
+    today.getDate(),
+  );
+
+  const firstDay = new Date(year, month - 1, 1);
+  // Monday-first offset: Sun(0) -> 6, Mon(1) -> 0, ...
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const totalCells = startOffset + daysInMonth > 35 ? 42 : 35;
+
+  const cells: CalendarDayCell[] = [];
+  for (let i = 0; i < totalCells; i++) {
+    const d = new Date(year, month - 1, 1 - startOffset + i);
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const day = d.getDate();
+    const key = toDateKey(y, m, day);
+    const dow = d.getDay();
+    const isWeekend = dow === 0 || dow === 6;
+
+    const solar = Solar.fromYmd(y, m, day);
+    const lunar = solar.getLunar();
+    const holiday = HolidayUtil.getHoliday(y, m, day);
+    const jieQi = lunar.getJieQi();
+    const lunarFestivals = lunar.getFestivals();
+    const solarFestivals = solar.getFestivals();
+    const shortFestival =
+      lunarFestivals.find((f) => f.length <= 4) ??
+      solarFestivals.find((f) => f.length <= 4) ??
+      null;
+
+    let holidayTag: "休" | "班" | null = null;
+    let holidayName: string | null = null;
+    if (holiday) {
+      holidayTag = holiday.isWork() ? "班" : "休";
+      holidayName = holiday.getName();
+    }
+
+    let lunarLabel = lunar.getDayInChinese();
+    let labelKind: CalendarDayCell["labelKind"] = "normal";
+
+    if (shortFestival) {
+      lunarLabel = shortFestival;
+      labelKind = "holiday";
+    } else if (jieQi) {
+      lunarLabel = jieQi;
+      labelKind = "jieqi";
+    } else if (lunar.getDayInChinese() === "初一") {
+      lunarLabel = `${lunar.getMonthInChinese()}月`;
+      labelKind = "first";
+    }
+
+    cells.push({
+      dateKey: key,
+      year: y,
+      month: m,
+      day,
+      inCurrentMonth: m === month,
+      isToday: key === todayKey,
+      isWeekend,
+      lunarLabel,
+      labelKind,
+      holidayTag,
+      holidayName,
+    });
+  }
+  return cells;
+}
+
+export function CalendarWidget() {
+  const layoutLocked = useDesktopStore((state) => state.layoutLocked);
+  const recordInteraction = useDesktopStore((state) => state.recordInteraction);
+  const calendarCheckIns = useJournalStore((state) => state.calendarCheckIns);
+  const upsertCalendarCheckIn = useJournalStore(
+    (state) => state.upsertCalendarCheckIn,
+  );
+  const clearCalendarCheckIn = useJournalStore(
+    (state) => state.clearCalendarCheckIn,
+  );
+
+  const now = new Date();
+  const [viewYear, setViewYear] = useState(now.getFullYear());
+  const [viewMonth, setViewMonth] = useState(now.getMonth() + 1);
+  const [selectedCell, setSelectedCell] = useState<CalendarDayCell | null>(null);
+  const [draftStamp, setDraftStamp] = useState<StickerStampId | undefined>(
+    undefined,
+  );
+  const [draftNote, setDraftNote] = useState("");
+
+  const cells = useMemo(
+    () => buildCalendarGrid(viewYear, viewMonth),
+    [viewYear, viewMonth],
+  );
+  const rowCount = cells.length === 42 ? 6 : 5;
+
+  useEffect(() => {
+    if (!selectedCell) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectedCell(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedCell]);
+
+  const handlePrevMonth = () => {
+    if (viewMonth === 1) {
+      setViewYear((y) => y - 1);
+      setViewMonth(12);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+    setSelectedCell(null);
+    recordInteraction("月历：切换至上一月");
+  };
+
+  const handleNextMonth = () => {
+    if (viewMonth === 12) {
+      setViewYear((y) => y + 1);
+      setViewMonth(1);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+    setSelectedCell(null);
+    recordInteraction("月历：切换至下一月");
+  };
+
+  const handleGoToday = () => {
+    const today = new Date();
+    setViewYear(today.getFullYear());
+    setViewMonth(today.getMonth() + 1);
+    setSelectedCell(null);
+    recordInteraction("月历：回到今天");
+  };
+
+  const openCheckIn = (cell: CalendarDayCell) => {
+    const existing = calendarCheckIns[cell.dateKey];
+    setSelectedCell(cell);
+    setDraftStamp(existing?.stamp);
+    setDraftNote(existing?.note ?? "");
+    recordInteraction(`月历：打开 ${cell.dateKey} 打卡`);
+  };
+
+  const handleSaveCheckIn = () => {
+    if (!selectedCell) return;
+    upsertCalendarCheckIn(selectedCell.dateKey, {
+      stamp: draftStamp,
+      note: draftNote,
+    });
+    recordInteraction(`月历：保存 ${selectedCell.dateKey} 打卡`);
+    setSelectedCell(null);
+  };
+
+  const handleClearCheckIn = () => {
+    if (!selectedCell) return;
+    clearCalendarCheckIn(selectedCell.dateKey);
+    recordInteraction(`月历：清空 ${selectedCell.dateKey} 打卡`);
+    setSelectedCell(null);
+  };
+
+  return (
+    <JournalCard
+      title="月历"
+      icon={CalendarDays}
+      accent="peach"
+      layoutLocked={layoutLocked}
+      delay={0.03}
+      cornerSticker={<RibbonBowSticker className="w-11 h-9 rotate-[8deg]" />}
+      bodyClassName="p-3 relative overflow-hidden"
+      headerRight={
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={handlePrevMonth}
+            aria-label="上一月"
+            className="w-6 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/70 border border-cozy-border flex items-center justify-center text-cozy-cocoa transition-colors"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleNextMonth}
+            aria-label="下一月"
+            className="w-6 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/70 border border-cozy-border flex items-center justify-center text-cozy-cocoa transition-colors"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleGoToday}
+            className="inline-flex items-center gap-1 px-2 py-0.5 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/70 border border-cozy-border text-[11px] font-medium text-cozy-cocoa transition-colors"
+          >
+            <RotateCcw className="w-3 h-3 text-cozy-peach" />
+            回到今天
+          </button>
+        </div>
+      }
+    >
+      {/* Top Month Banner */}
+      <div className="flex items-baseline justify-between px-1 pb-2 shrink-0">
+        <div className="flex items-baseline gap-2">
+          <span className="font-display text-3xl font-semibold text-cozy-peach leading-none">
+            {viewMonth}月
+          </span>
+          <span className="font-display text-sm font-medium text-cozy-latte tracking-wide">
+            {ENGLISH_MONTHS[viewMonth - 1]}
+          </span>
+        </div>
+        <span className="font-display text-sm font-semibold text-cozy-cocoa/80 bg-cozy-beige px-2.5 py-0.5 rounded-full border border-cozy-border">
+          {viewYear}
+        </span>
+      </div>
+
+      {/* Weekday Header Strip */}
+      <div className="grid grid-cols-7 gap-1 mb-1.5 px-0.5 py-1 rounded-xl bg-cozy-sakura/80 border border-cozy-border/80 text-center text-[11px] font-semibold shrink-0">
+        {WEEKDAYS.map((wd, idx) => (
+          <span
+            key={wd}
+            className={idx >= 5 ? "text-cozy-coral" : "text-cozy-cocoa"}
+          >
+            {wd}
+          </span>
+        ))}
+      </div>
+
+      {/* 7x5 / 7x6 Date Grid */}
+      <div
+        className={`flex-1 min-h-0 grid grid-cols-7 gap-1 ${
+          rowCount === 6 ? "grid-rows-6" : "grid-rows-5"
+        }`}
+      >
+        {cells.map((cell) => {
+          const checkIn = calendarCheckIns[cell.dateKey];
+          const isRestDay = cell.holidayTag === "休";
+          const isMakeupWorkday = cell.holidayTag === "班";
+          const highlightCoral =
+            isRestDay ||
+            cell.labelKind === "holiday" ||
+            (cell.isWeekend && !isMakeupWorkday);
+
+          const subColorClass =
+            cell.labelKind === "jieqi"
+              ? "text-cozy-sky font-semibold"
+              : cell.labelKind === "holiday"
+                ? "text-cozy-coral font-medium"
+                : cell.labelKind === "first"
+                  ? "text-cozy-peach font-medium"
+                  : "text-cozy-latte";
+
+          const isSelected = selectedCell?.dateKey === cell.dateKey;
+
+          return (
+            <button
+              key={cell.dateKey}
+              type="button"
+              onClick={() => openCheckIn(cell)}
+              title={[
+                cell.dateKey,
+                cell.holidayName ?? "",
+                checkIn?.note ?? "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              className={`relative rounded-xl px-1 py-0.5 flex flex-col items-center justify-center transition-all border ${
+                cell.isToday
+                  ? "bg-cozy-sakura/55 ring-2 ring-cozy-peach border-cozy-peach shadow-journal-sm"
+                  : isSelected
+                    ? "bg-cozy-star/25 border-cozy-star-stroke/70"
+                    : "bg-cozy-paper/75 hover:bg-cozy-beige/85 border-transparent hover:border-cozy-border"
+              } ${!cell.inCurrentMonth ? "opacity-40" : ""}`}
+            >
+              {/* Holiday Rest / Workday tiny corner tag */}
+              {cell.holidayTag && (
+                <span
+                  className={`absolute top-0.5 left-1 text-[9px] font-bold leading-none ${
+                    isRestDay ? "text-cozy-coral" : "text-cozy-latte"
+                  }`}
+                >
+                  {cell.holidayTag}
+                </span>
+              )}
+
+              {/* Check-in stamp sticker badge */}
+              {checkIn?.stamp ? (
+                <span className="absolute -top-0.5 -right-0.5 drop-shadow-[0_1px_2px_rgba(138,102,82,0.18)]">
+                  <CalendarStampSvg stamp={checkIn.stamp} className="w-4 h-4" />
+                </span>
+              ) : checkIn?.note ? (
+                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-cozy-peach" />
+              ) : null}
+
+              <span
+                className={`font-display text-sm leading-tight font-semibold ${
+                  cell.isToday
+                    ? "text-cozy-coral"
+                    : highlightCoral
+                      ? "text-cozy-coral"
+                      : "text-cozy-cocoa"
+                }`}
+              >
+                {cell.day}
+              </span>
+              <span
+                className={`text-[10px] leading-tight truncate max-w-full ${subColorClass}`}
+              >
+                {cell.lunarLabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Lightweight Check-In Popover Overlay */}
+      <AnimatePresence>
+        {selectedCell && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="absolute inset-0 z-30 flex items-center justify-center p-3 bg-cozy-paper/65 backdrop-blur-[2px] rounded-b-[16px]"
+            onClick={() => setSelectedCell(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 6 }}
+              transition={{ type: "spring", stiffness: 320, damping: 24 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[300px] rounded-[18px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-3.5 flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-display text-sm font-semibold text-cozy-cocoa">
+                    {selectedCell.year}年{selectedCell.month}月{selectedCell.day}日
+                  </div>
+                  <div className="text-[11px] text-cozy-latte flex items-center gap-1.5">
+                    <span>{selectedCell.lunarLabel}</span>
+                    {selectedCell.holidayName && (
+                      <span className="text-cozy-coral">
+                        · {selectedCell.holidayName}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCell(null)}
+                  aria-label="关闭打卡弹窗"
+                  className="w-6 h-6 rounded-full hover:bg-cozy-beige flex items-center justify-center text-cozy-latte"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Stamp Picker */}
+              <div>
+                <div className="text-[11px] font-medium text-cozy-latte mb-1.5">
+                  选择手账贴纸印章
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {CALENDAR_STAMPS.map((item) => {
+                    const active = draftStamp === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          setDraftStamp((prev) =>
+                            prev === item.id ? undefined : item.id,
+                          )
+                        }
+                        className={`flex flex-col items-center gap-0.5 py-1.5 rounded-xl border transition-all ${
+                          active
+                            ? "bg-cozy-sakura/65 border-cozy-peach shadow-journal-sm scale-105"
+                            : "bg-cozy-beige/55 border-cozy-border/75 hover:bg-cozy-sakura/30"
+                        }`}
+                      >
+                        <CalendarStampSvg stamp={item.id} className="w-5 h-5" />
+                        <span className="text-[10px] text-cozy-cocoa">
+                          {item.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Short Note */}
+              <div>
+                <label className="text-[11px] font-medium text-cozy-latte block mb-1">
+                  简短日程备忘
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draftNote}
+                  onChange={(e) => setDraftNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSaveCheckIn();
+                  }}
+                  placeholder="写一句话纪念这一天..."
+                  className="w-full rounded-xl bg-cozy-beige/50 border border-cozy-border px-2.5 py-1.5 text-xs text-cozy-cocoa placeholder:text-cozy-latte/80 focus:outline-none focus:border-cozy-peach select-text"
+                />
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                {calendarCheckIns[selectedCell.dateKey] ? (
+                  <button
+                    type="button"
+                    onClick={handleClearCheckIn}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium text-cozy-coral hover:bg-cozy-coral/12 border border-transparent hover:border-cozy-coral/30 transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    清除
+                  </button>
+                ) : (
+                  <span className="text-[10px] text-cozy-latte">
+                    支持回车保存
+                  </span>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCell(null)}
+                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-cozy-beige hover:bg-cozy-sakura/50 text-cozy-cocoa border border-cozy-border transition-colors"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveCheckIn}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-cozy-peach hover:bg-cozy-coral text-cozy-paper border border-cozy-peach shadow-journal-sm transition-colors"
+                  >
+                    贴上打卡
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </JournalCard>
+  );
+}
