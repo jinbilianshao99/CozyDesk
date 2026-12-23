@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CalendarHeart, Plus, Trash2, X } from "lucide-react";
 import { JournalCard } from "../JournalCard";
@@ -45,7 +45,7 @@ function defaultFutureDate(): string {
   return `${y}-${m}-${day}`;
 }
 
-export function CountdownWidget() {
+export const CountdownWidget = memo(function CountdownWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
   const countdowns = useJournalStore((state) => state.countdowns);
@@ -249,4 +249,4 @@ export function CountdownWidget() {
       </div>
     </JournalCard>
   );
-}
+});

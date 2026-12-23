@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Columns2, NotebookPen, Plus, Trash2 } from "lucide-react";
 import { JournalCard } from "../JournalCard";
 import { SnowflakeSticker } from "../HandDrawnStickers";
@@ -37,7 +37,7 @@ const THEME_META: Record<
     label: "薄荷绿",
     paperClass: "bg-cozy-mint",
     borderClass: "border-cozy-mint-border",
-    swatchClass: "bg-cozy-mint border-cozy-sage/70",
+    swatchClass: "bg-[#D8EDE0] border-cozy-sage",
     tapeClass: "bg-cozy-mint-border/80",
   },
 };
@@ -67,7 +67,7 @@ function StickyNotePane({
     >
       {/* Mini note washi tape */}
       <div
-        className={`pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 w-12 h-3 rounded-[3px] border border-cozy-border/60 cozy-washi-pattern ${theme.tapeClass}`}
+        className={`pointer-events-none absolute -top-1.5 left-1/2 -translate-x-1/2 w-14 h-3 rounded-[3px] border border-cozy-border/80 shadow-[0_2px_4px_rgba(138,102,82,0.08)] cozy-washi-pattern ${theme.tapeClass}`}
         aria-hidden="true"
       />
 
@@ -84,7 +84,7 @@ function StickyNotePane({
           className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-cozy-cocoa placeholder:text-cozy-latte/75 focus:outline-none border-b border-transparent focus:border-cozy-peach/60 pb-0.5 select-text"
         />
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {THEME_LIST.map((themeId) => (
             <button
               key={themeId}
@@ -92,10 +92,10 @@ function StickyNotePane({
               onClick={() => onUpdate({ theme: themeId })}
               title={`切换为${THEME_META[themeId].label}`}
               aria-label={`切换为${THEME_META[themeId].label}`}
-              className={`w-3.5 h-3.5 rounded-full border transition-transform ${THEME_META[themeId].swatchClass} ${
+              className={`w-4 h-4 rounded-full border transition-all ${THEME_META[themeId].swatchClass} ${
                 note.theme === themeId
-                  ? "scale-125 ring-1 ring-cozy-peach"
-                  : "opacity-75 hover:opacity-100"
+                  ? "ring-2 ring-cozy-peach ring-offset-1 ring-offset-cozy-paper"
+                  : "opacity-80 hover:opacity-100"
               }`}
             />
           ))}
@@ -127,7 +127,7 @@ function StickyNotePane({
   );
 }
 
-export function MemoWidget() {
+export const MemoWidget = memo(function MemoWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
   const memos = useJournalStore((state) => state.memos);
@@ -251,4 +251,4 @@ export function MemoWidget() {
       </div>
     </JournalCard>
   );
-}
+});

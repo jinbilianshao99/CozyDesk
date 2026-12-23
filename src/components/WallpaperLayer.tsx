@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { toAssetUrl } from "../lib/desktopBridge";
 import { useDesktopStore } from "../stores/desktopStore";
 import {
@@ -154,7 +154,7 @@ function PresetIllustration({ presetId }: { presetId: WallpaperPresetId }) {
   );
 }
 
-export function WallpaperLayer() {
+export const WallpaperLayer = memo(function WallpaperLayer() {
   const wallpaper = useJournalStore((state) => state.wallpaper);
   const isFullscreenPaused = useDesktopStore(
     (state) => state.isFullscreenPaused,
@@ -221,4 +221,4 @@ export function WallpaperLayer() {
       )}
     </div>
   );
-}
+});

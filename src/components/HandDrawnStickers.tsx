@@ -299,12 +299,15 @@ export function CalendarStampSvg({
     case "snowflake":
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <g stroke="#6A9AC4" strokeWidth="1.8" strokeLinecap="round">
-            <path d="M12 3 V21" />
-            <path d="M4.2 7.5 L19.8 16.5" />
-            <path d="M19.8 7.5 L4.2 16.5" />
+          <circle cx="12" cy="12" r="9.5" fill="#E8F1F8" stroke="#6A9AC4" strokeWidth="1.4" />
+          <g stroke="#6A9AC4" strokeWidth="1.7" strokeLinecap="round">
+            <path d="M12 5.2 V18.8" />
+            <path d="M6.1 8.6 L17.9 15.4" />
+            <path d="M17.9 8.6 L6.1 15.4" />
+            <path d="M10.4 7.2 L12 8.8 L13.6 7.2" strokeWidth="1.2" />
+            <path d="M10.4 16.8 L12 15.2 L13.6 16.8" strokeWidth="1.2" />
           </g>
-          <circle cx="12" cy="12" r="2.2" fill="#FDF6E9" stroke="#6A9AC4" strokeWidth="1.4" />
+          <circle cx="12" cy="12" r="2.1" fill="#FDF6E9" stroke="#6A9AC4" strokeWidth="1.3" />
         </svg>
       );
     case "flower":

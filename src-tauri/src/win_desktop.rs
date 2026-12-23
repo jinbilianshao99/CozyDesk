@@ -28,12 +28,78 @@ pub(crate) fn rect_covers_monitor(win: (i32, i32, i32, i32), mon: (i32, i32, i32
 
 /// Returns `true` for desktop shell / taskbar window classes that should never
 /// count as a fullscreen foreground application.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn is_ignored_shell_class(class_name: &str) -> bool {
     matches!(
         class_name,
         "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
     )
+}
+
+/// Zero-allocation UTF-16 comparison against ignored desktop shell window classes.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_ignored_shell_class_utf16(class_utf16: &[u16]) -> bool {
+    const PROGMAN: &[u16] = &[
+        b'P' as u16,
+        b'r' as u16,
+        b'o' as u16,
+        b'g' as u16,
+        b'm' as u16,
+        b'a' as u16,
+        b'n' as u16,
+    ];
+    const WORKERW: &[u16] = &[
+        b'W' as u16,
+        b'o' as u16,
+        b'r' as u16,
+        b'k' as u16,
+        b'e' as u16,
+        b'r' as u16,
+        b'W' as u16,
+    ];
+    const SHELL_TRAY: &[u16] = &[
+        b'S' as u16,
+        b'h' as u16,
+        b'e' as u16,
+        b'l' as u16,
+        b'l' as u16,
+        b'_' as u16,
+        b'T' as u16,
+        b'r' as u16,
+        b'a' as u16,
+        b'y' as u16,
+        b'W' as u16,
+        b'n' as u16,
+        b'd' as u16,
+    ];
+    const SHELL_SEC_TRAY: &[u16] = &[
+        b'S' as u16,
+        b'h' as u16,
+        b'e' as u16,
+        b'l' as u16,
+        b'l' as u16,
+        b'_' as u16,
+        b'S' as u16,
+        b'e' as u16,
+        b'c' as u16,
+        b'o' as u16,
+        b'n' as u16,
+        b'd' as u16,
+        b'a' as u16,
+        b'r' as u16,
+        b'y' as u16,
+        b'T' as u16,
+        b'r' as u16,
+        b'a' as u16,
+        b'y' as u16,
+        b'W' as u16,
+        b'n' as u16,
+        b'd' as u16,
+    ];
+    class_utf16 == PROGMAN
+        || class_utf16 == WORKERW
+        || class_utf16 == SHELL_TRAY
+        || class_utf16 == SHELL_SEC_TRAY
 }
 
 #[cfg(windows)]
@@ -61,7 +127,7 @@ mod platform {
     use windows::core::w;
 
     use super::{
-        is_ignored_shell_class, is_supported_system_wallpaper_ext, rect_covers_monitor,
+        is_ignored_shell_class_utf16, is_supported_system_wallpaper_ext, rect_covers_monitor,
         strip_verbatim_prefix,
     };
     use crate::error::DesktopError;
@@ -426,11 +492,8 @@ mod platform {
 
             let mut class_buf = [0u16; 128];
             let len = GetClassNameW(fg, &mut class_buf);
-            if len > 0 {
-                let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
-                if is_ignored_shell_class(&class_name) {
-                    return false;
-                }
+            if len > 0 && is_ignored_shell_class_utf16(&class_buf[..len as usize]) {
+                return false;
             }
 
             let mut win_rect = RECT::default();
@@ -611,5 +674,19 @@ mod tests {
         assert!(is_ignored_shell_class("WorkerW"));
         assert!(is_ignored_shell_class("Shell_TrayWnd"));
         assert!(!is_ignored_shell_class("Chrome_WidgetWin_1"));
+    }
+
+    #[test]
+    fn ignores_desktop_shell_classes_utf16_without_alloc() {
+        let progman: Vec<u16> = "Progman".encode_utf16().collect();
+        let workerw: Vec<u16> = "WorkerW".encode_utf16().collect();
+        let tray: Vec<u16> = "Shell_TrayWnd".encode_utf16().collect();
+        let sec_tray: Vec<u16> = "Shell_SecondaryTrayWnd".encode_utf16().collect();
+        let chrome: Vec<u16> = "Chrome_WidgetWin_1".encode_utf16().collect();
+        assert!(is_ignored_shell_class_utf16(&progman));
+        assert!(is_ignored_shell_class_utf16(&workerw));
+        assert!(is_ignored_shell_class_utf16(&tray));
+        assert!(is_ignored_shell_class_utf16(&sec_tray));
+        assert!(!is_ignored_shell_class_utf16(&chrome));
     }
 }

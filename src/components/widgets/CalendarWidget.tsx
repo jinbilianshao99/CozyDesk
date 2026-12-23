@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   CalendarDays,
@@ -129,7 +129,7 @@ function buildCalendarGrid(year: number, month: number): CalendarDayCell[] {
   return cells;
 }
 
-export function CalendarWidget() {
+export const CalendarWidget = memo(function CalendarWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
   const calendarCheckIns = useJournalStore((state) => state.calendarCheckIns);
@@ -330,7 +330,7 @@ export function CalendarWidget() {
                   : isSelected
                     ? "bg-cozy-star/25 border-cozy-star-stroke/70"
                     : "bg-cozy-paper/75 hover:bg-cozy-beige/85 border-transparent hover:border-cozy-border"
-              } ${!cell.inCurrentMonth ? "opacity-40" : ""}`}
+              } ${!cell.inCurrentMonth ? "opacity-60" : ""}`}
             >
               {/* Holiday Rest / Workday tiny corner tag */}
               {cell.holidayTag && (
@@ -345,8 +345,8 @@ export function CalendarWidget() {
 
               {/* Check-in stamp sticker badge */}
               {checkIn?.stamp ? (
-                <span className="absolute -top-0.5 -right-0.5 drop-shadow-[0_1px_2px_rgba(138,102,82,0.18)]">
-                  <CalendarStampSvg stamp={checkIn.stamp} className="w-4 h-4" />
+                <span className="absolute top-0.5 right-0.5 drop-shadow-[0_1px_2px_rgba(138,102,82,0.18)]">
+                  <CalendarStampSvg stamp={checkIn.stamp} className="w-3.5 h-3.5" />
                 </span>
               ) : checkIn?.note ? (
                 <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-cozy-peach" />
@@ -473,7 +473,7 @@ export function CalendarWidget() {
                   <button
                     type="button"
                     onClick={handleClearCheckIn}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium text-cozy-coral hover:bg-cozy-coral/12 border border-transparent hover:border-cozy-coral/30 transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium text-cozy-coral bg-cozy-coral/10 hover:bg-cozy-coral/20 border border-cozy-coral/35 transition-colors"
                   >
                     <Trash2 className="w-3 h-3" />
                     清除
@@ -507,4 +507,4 @@ export function CalendarWidget() {
       </AnimatePresence>
     </JournalCard>
   );
-}
+});

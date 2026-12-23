@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { Coffee, Pause, Play, RotateCcw } from "lucide-react";
 import { JournalCard } from "../JournalCard";
 import { sendGentleNotification } from "../../lib/desktopBridge";
@@ -20,7 +20,7 @@ function formatTime(totalSeconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export function PomodoroWidget() {
+export const PomodoroWidget = memo(function PomodoroWidget() {
   const mugClipId = useId();
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
@@ -38,6 +38,8 @@ export function PomodoroWidget() {
   const [statusTip, setStatusTip] = useState<string | null>(null);
 
   const endAtRef = useRef<number | null>(null);
+  const remainingRef = useRef(remainingSeconds);
+  remainingRef.current = remainingSeconds;
 
   const totalDuration =
     (phase === "focus" ? pomodoro.focusMinutes : pomodoro.breakMinutes) * 60;
@@ -50,7 +52,7 @@ export function PomodoroWidget() {
     if (!isRunning) return;
 
     if (endAtRef.current === null) {
-      endAtRef.current = Date.now() + remainingSeconds * 1000;
+      endAtRef.current = Date.now() + remainingRef.current * 1000;
     }
 
     const timer = window.setInterval(() => {
@@ -95,7 +97,6 @@ export function PomodoroWidget() {
     pomodoro.breakMinutes,
     incrementPomodoroSessions,
     recordInteraction,
-    remainingSeconds,
   ]);
 
   const handleToggleRun = () => {
@@ -359,4 +360,4 @@ export function PomodoroWidget() {
       </div>
     </JournalCard>
   );
-}
+});

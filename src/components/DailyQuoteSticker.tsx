@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Eye, EyeOff, RotateCcw, Sparkles } from "lucide-react";
 import { useDesktopStore } from "../stores/desktopStore";
@@ -37,7 +37,7 @@ function getDailyQuoteIndex(date: Date): number {
   return Math.abs(daySeed) % HEALING_QUOTES.length;
 }
 
-export function DailyQuoteSticker() {
+export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
   const quote = useJournalStore((state) => state.quote);
   const updateQuote = useJournalStore((state) => state.updateQuote);
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
@@ -92,10 +92,10 @@ export function DailyQuoteSticker() {
           transition={{ duration: 0.4 }}
           onDoubleClick={openEditor}
           title="双击可自定义或隐藏语录贴片"
-          className={`group cursor-text px-2 py-1 transition-all rounded-2xl ${
+          className={`group cursor-text px-3 py-2 transition-all rounded-2xl backdrop-blur-[2px] ${
             !layoutLocked
-              ? "border border-dashed border-cozy-peach/65 bg-cozy-paper/45"
-              : "hover:bg-cozy-paper/35"
+              ? "border border-dashed border-cozy-peach/65 bg-cozy-paper/65"
+              : "bg-cozy-paper/45 border border-cozy-border/45 hover:bg-cozy-paper/65 shadow-journal-sm"
           }`}
         >
           <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-cozy-latte/90 mb-1">
@@ -114,7 +114,7 @@ export function DailyQuoteSticker() {
           <svg
             viewBox="0 0 180 12"
             fill="none"
-            className="w-28 h-2.5 mt-0.5 text-cozy-peach/70"
+            className="w-28 h-2.5 mt-2 text-cozy-peach/75"
             aria-hidden="true"
           >
             <path
@@ -200,4 +200,4 @@ export function DailyQuoteSticker() {
       </AnimatePresence>
     </div>
   );
-}
+});

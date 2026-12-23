@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { useDesktopStore } from "../stores/desktopStore";
 import {
   useJournalStore,
@@ -23,9 +23,17 @@ interface GlowOrb {
   color: string;
   phase: number;
   speed: number;
+  sprite: HTMLCanvasElement;
 }
 
-const GLOW_ORBS: ReadonlyArray<GlowOrb> = [
+const ORB_CONFIGS: ReadonlyArray<{
+  xRatio: number;
+  yRatio: number;
+  radiusRatio: number;
+  color: string;
+  phase: number;
+  speed: number;
+}> = [
   {
     xRatio: 0.24,
     yRatio: 0.22,
@@ -52,12 +60,29 @@ const GLOW_ORBS: ReadonlyArray<GlowOrb> = [
   },
 ];
 
+function createOrbSprite(color: string): HTMLCanvasElement {
+  const size = 128;
+  const half = size / 2;
+  const sprite = document.createElement("canvas");
+  sprite.width = size;
+  sprite.height = size;
+  const sctx = sprite.getContext("2d");
+  if (sctx) {
+    const grad = sctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, color);
+    grad.addColorStop(1, "rgba(253, 246, 233, 0)");
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, size, size);
+  }
+  return sprite;
+}
+
 function createParticles(
   width: number,
   height: number,
   style: ParticleStyle,
 ): Particle[] {
-  const count = style === "stardust" ? 34 : 36;
+  const count = style === "stardust" ? 32 : 34;
   return Array.from({ length: count }, () => ({
     x: Math.random() * width,
     y: Math.random() * height,
@@ -81,7 +106,7 @@ function createParticles(
   }));
 }
 
-export function WallpaperCanvas() {
+export const WallpaperCanvas = memo(function WallpaperCanvas() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const particlesEnabled = useDesktopStore((state) => state.particlesEnabled);
   const isFullscreenPaused = useDesktopStore(
@@ -113,15 +138,20 @@ export function WallpaperCanvas() {
     let lastFrameTime = 0;
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
+    // Pre-render orb radial gradients once to avoid per-frame gradient allocations.
+    const orbs: GlowOrb[] = ORB_CONFIGS.map((cfg) => ({
+      ...cfg,
+      sprite: createOrbSprite(cfg.color),
+    }));
+
+    // DPR capped at 1 for soft ambient bokeh/snow: identical look at lower fill-rate.
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      canvas.width = Math.max(1, Math.floor(width));
+      canvas.height = Math.max(1, Math.floor(height));
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
     };
 
     resize();
@@ -136,31 +166,32 @@ export function WallpaperCanvas() {
 
       rafId = window.requestAnimationFrame(drawFrame);
 
-      // Throttle to ~30fps to keep CPU/GPU usage minimal on desktop background.
-      if (timestamp - lastFrameTime < 33) return;
+      // Throttle to ~24fps to keep CPU/GPU usage minimal on desktop background.
+      if (timestamp - lastFrameTime < 41) return;
       lastFrameTime = timestamp;
 
       ctx.clearRect(0, 0, width, height);
 
-      // 1. Soft breathing warm light orbs
+      // 1. Soft breathing warm light orbs via cached offscreen sprites
       const baseDim = Math.max(width, height);
-      for (const orb of GLOW_ORBS) {
-        const pulse = 0.72 + Math.sin(timestamp * orb.speed + orb.phase) * 0.28;
-        const ox = width * orb.xRatio;
-        const oy = height * orb.yRatio;
-        const radius = baseDim * orb.radiusRatio * pulse;
-        const grad = ctx.createRadialGradient(ox, oy, 0, ox, oy, radius);
-        grad.addColorStop(0, orb.color);
-        grad.addColorStop(1, "rgba(253, 246, 233, 0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(ox, oy, radius, 0, Math.PI * 2);
-        ctx.fill();
+      for (const orb of orbs) {
+        const pulse = 0.76 + Math.sin(timestamp * orb.speed + orb.phase) * 0.24;
+        const size = baseDim * orb.radiusRatio * 2 * pulse;
+        const half = size / 2;
+        ctx.globalAlpha = 0.8 + Math.sin(timestamp * orb.speed + orb.phase) * 0.2;
+        ctx.drawImage(
+          orb.sprite,
+          width * orb.xRatio - half,
+          height * orb.yRatio - half,
+          size,
+          size,
+        );
       }
+      ctx.globalAlpha = 1;
 
       // 2. Drifting particles
       for (const p of particles) {
-        p.phase += 0.025;
+        p.phase += 0.03;
         p.x += p.vx + Math.sin(p.phase) * p.wobble * 0.35;
         p.y += p.vy;
 
@@ -229,4 +260,4 @@ export function WallpaperCanvas() {
       aria-hidden="true"
     />
   );
-}
+});

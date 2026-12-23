@@ -371,7 +371,7 @@ export function SettingsModal() {
                     type="button"
                     disabled={busy || !isTauri}
                     onClick={() => void handleImportMedia()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[11px] font-semibold shadow-journal-sm transition-colors disabled:opacity-55 shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[11px] font-semibold shadow-journal-sm transition-colors disabled:bg-cozy-beige disabled:text-cozy-latte disabled:border disabled:border-cozy-border disabled:shadow-none shrink-0"
                   >
                     <ImagePlus className="w-3.5 h-3.5" />
                     导入图片/视频
@@ -402,7 +402,7 @@ export function SettingsModal() {
                       !wallpaper.customCanSyncSystem
                     }
                     onClick={() => void handleSyncSystemNow()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/50 border border-cozy-border text-[11px] text-cozy-cocoa disabled:opacity-45"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/50 border border-cozy-border text-[11px] text-cozy-cocoa disabled:bg-cozy-beige disabled:text-cozy-latte"
                   >
                     <MonitorCheck className="w-3 h-3 text-cozy-sky" />
                     同步系统壁纸
@@ -562,7 +562,7 @@ export function SettingsModal() {
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-colors ${
                           visible
                             ? "bg-cozy-peach text-cozy-paper border-cozy-peach shadow-journal-sm"
-                            : "bg-cozy-paper border-cozy-border text-cozy-cocoa hover:bg-cozy-sakura/45"
+                            : "bg-cozy-paper border-cozy-peach/45 text-cozy-cocoa hover:bg-cozy-sakura/45"
                         }`}
                       >
                         <Check
@@ -588,7 +588,7 @@ export function SettingsModal() {
                   type="button"
                   disabled={busy || !isTauri}
                   onClick={() => void handleToggleAutostart()}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors disabled:opacity-55 ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors disabled:bg-cozy-beige disabled:text-cozy-latte disabled:border-cozy-border ${
                     autostart
                       ? "bg-cozy-sage text-cozy-paper border-cozy-sage"
                       : "bg-cozy-paper text-cozy-cocoa border-cozy-border hover:bg-cozy-sakura/45"
@@ -612,7 +612,7 @@ export function SettingsModal() {
                     type="button"
                     disabled={busy || !isTauri}
                     onClick={() => void handleImportBackup()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cozy-paper hover:bg-cozy-sakura/45 border border-cozy-border text-[11px] font-medium text-cozy-cocoa disabled:opacity-55"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cozy-paper hover:bg-cozy-sakura/45 border border-cozy-border text-[11px] font-medium text-cozy-cocoa disabled:bg-cozy-beige disabled:text-cozy-latte"
                   >
                     <Upload className="w-3.5 h-3.5 text-cozy-peach" />
                     导入 JSON 恢复

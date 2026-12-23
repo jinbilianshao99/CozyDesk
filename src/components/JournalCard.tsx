@@ -87,7 +87,7 @@ export function JournalCard({
       )}
 
       {/* Card header strip */}
-      <div className="relative z-10 flex items-center justify-between gap-2 px-3.5 py-2 bg-cozy-sakura/40 border-b border-cozy-border/90 rounded-t-[16px] shrink-0">
+      <div className="relative z-10 flex items-center justify-between gap-2 px-3.5 py-2 bg-gradient-to-r from-cozy-sakura/55 via-cozy-sakura/35 to-cozy-beige/45 border-b border-cozy-border/90 rounded-t-[16px] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-6 h-6 rounded-lg bg-cozy-paper border border-cozy-border flex items-center justify-center shrink-0">
             <Icon className={`w-3.5 h-3.5 ${styles.icon}`} strokeWidth={2.2} />
@@ -105,7 +105,7 @@ export function JournalCard({
         </div>
 
         {headerRight && (
-          <div className="flex items-center gap-1.5 shrink-0 pr-5">
+          <div className="flex items-center gap-1.5 shrink-0 pr-8">
             {headerRight}
           </div>
         )}

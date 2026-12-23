@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { memo, useId, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Pencil, Plus, Target, Trash2, X } from "lucide-react";
 import { JournalCard } from "../JournalCard";
@@ -116,7 +116,7 @@ function InteractiveStar({
   );
 }
 
-export function ProgressWidget() {
+export const ProgressWidget = memo(function ProgressWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
   const plans = useJournalStore((state) => state.plans);
@@ -133,13 +133,12 @@ export function ProgressWidget() {
   const [editTitle, setEditTitle] = useState("");
   const [editColor, setEditColor] = useState<PlanDotColor>("pink");
 
+  const totalStars = plans.reduce((acc, item) => acc + item.stars, 0);
+  const maxTotalStars = plans.length * 5;
+  const totalPercent =
+    maxTotalStars === 0 ? 0 : Math.round((totalStars / maxTotalStars) * 100);
   const avgStars =
-    plans.length === 0
-      ? 0
-      : Math.round(
-          (plans.reduce((acc, item) => acc + item.stars, 0) / plans.length) *
-            10,
-        ) / 10;
+    plans.length === 0 ? 0 : Math.round((totalStars / plans.length) * 10) / 10;
 
   const handleAddSubmit = () => {
     if (!newTitle.trim()) return;
@@ -236,8 +235,30 @@ export function ProgressWidget() {
         )}
       </AnimatePresence>
 
+      {/* Summary Progress Bar */}
+      {plans.length > 0 && (
+        <div className="shrink-0 rounded-xl bg-cozy-beige/55 border border-cozy-border/80 px-2.5 py-1.5 space-y-1">
+          <div className="flex items-center justify-between text-[10px] font-medium text-cozy-latte">
+            <span>
+              总进度 <strong className="font-display text-cozy-cocoa">{totalStars}</strong> / {maxTotalStars} ★
+            </span>
+            <span className="font-display text-cozy-peach font-semibold">
+              {totalPercent}%
+            </span>
+          </div>
+          <div className="h-2 rounded-full bg-cozy-paper border border-cozy-border/75 overflow-hidden">
+            <motion.div
+              initial={false}
+              animate={{ width: `${totalPercent}%` }}
+              transition={{ type: "spring", stiffness: 180, damping: 22 }}
+              className="h-full rounded-full bg-gradient-to-r from-cozy-peach to-cozy-star"
+            />
+          </div>
+        </div>
+      )}
+
       {/* Plans List */}
-      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pr-0.5">
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 p-1.5 rounded-xl bg-cozy-paper/60 border border-cozy-border/70 cozy-dot-grid">
         {plans.length === 0 ? (
           <div className="flex-1 flex items-center justify-center text-xs text-cozy-latte border border-dashed border-cozy-border rounded-xl p-4">
             还没有计划项，点右上角“新增”开始打卡吧
@@ -382,4 +403,4 @@ export function ProgressWidget() {
       </div>
     </JournalCard>
   );
-}
+});

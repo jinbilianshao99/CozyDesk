@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, ListTodo, Plus, Trash2 } from "lucide-react";
 import { JournalCard } from "../JournalCard";
@@ -6,7 +6,7 @@ import { PineconeSticker } from "../HandDrawnStickers";
 import { useDesktopStore } from "../../stores/desktopStore";
 import { useJournalStore, type TodoTab } from "../../stores/journalStore";
 
-export function TodoWidget() {
+export const TodoWidget = memo(function TodoWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
   const todos = useJournalStore((state) => state.todos);
@@ -184,4 +184,4 @@ export function TodoWidget() {
       </div>
     </JournalCard>
   );
-}
+});
