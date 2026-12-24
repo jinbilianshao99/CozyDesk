@@ -4,8 +4,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::error::DesktopError;
 use crate::state::{
-    AppState, DesktopModeState, EVENT_OPEN_SETTINGS, MAIN_WINDOW_LABEL, apply_click_through,
-    apply_layout_locked, apply_particles_enabled,
+    AppState, DesktopModeState, EVENT_OPEN_SETTINGS, WALLPAPER_WINDOW_LABEL, apply_click_through,
+    apply_layout_locked, apply_particles_enabled, reapply_desktop_layers,
 };
 use crate::win_desktop;
 
@@ -207,16 +207,15 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
             }
         }
         MENU_ID_REAPPLY_BOTTOM => {
-            if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-                if let Err(err) = win_desktop::reapply_desktop_bottom(&window) {
-                    tracing::error!(%err, "failed to reapply desktop bottom from tray");
-                }
-            } else {
-                tracing::error!("main window not found when reapplying desktop bottom");
+            if let Err(err) = reapply_desktop_layers(app) {
+                tracing::error!(%err, "failed to reapply desktop layers from tray");
             }
         }
         MENU_ID_QUIT => {
             tracing::info!("quit requested from system tray");
+            if let Some(wp_window) = app.get_webview_window(WALLPAPER_WINDOW_LABEL) {
+                win_desktop::detach_wallpaper_layer(&wp_window);
+            }
             app.exit(0);
         }
         other => {

@@ -5,6 +5,7 @@ import { useDesktopStore } from "../stores/desktopStore";
 import {
   useJournalStore,
   type WallpaperPresetId,
+  type WallpaperSettings,
 } from "../stores/journalStore";
 
 function PresetIllustration({ presetId }: { presetId: WallpaperPresetId }) {
@@ -193,11 +194,15 @@ function WallpaperVideo({ src, paused }: { src: string; paused: boolean }) {
   );
 }
 
-export const WallpaperLayer = memo(function WallpaperLayer() {
-  const wallpaper = useJournalStore((state) => state.wallpaper);
-  const isFullscreenPaused = useDesktopStore(
-    (state) => state.isFullscreenPaused,
-  );
+export interface WallpaperLayerViewProps {
+  wallpaper: WallpaperSettings;
+  isFullscreenPaused: boolean;
+}
+
+export const WallpaperLayerView = memo(function WallpaperLayerView({
+  wallpaper,
+  isFullscreenPaused,
+}: WallpaperLayerViewProps) {
   const shouldPauseVideo = wallpaper.pauseOnFullscreen && isFullscreenPaused;
 
   let layerKey = "transparent";
@@ -274,5 +279,18 @@ export const WallpaperLayer = memo(function WallpaperLayer() {
         />
       )}
     </div>
+  );
+});
+
+export const WallpaperLayer = memo(function WallpaperLayer() {
+  const wallpaper = useJournalStore((state) => state.wallpaper);
+  const isFullscreenPaused = useDesktopStore(
+    (state) => state.isFullscreenPaused,
+  );
+  return (
+    <WallpaperLayerView
+      wallpaper={wallpaper}
+      isFullscreenPaused={isFullscreenPaused}
+    />
   );
 });

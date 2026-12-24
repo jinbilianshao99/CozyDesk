@@ -106,18 +106,20 @@ function createParticles(
   }));
 }
 
-export const WallpaperCanvas = memo(function WallpaperCanvas() {
+export interface WallpaperCanvasViewProps {
+  particlesEnabled: boolean;
+  isFullscreenPaused: boolean;
+  pauseOnFullscreen: boolean;
+  particleStyle: ParticleStyle;
+}
+
+export const WallpaperCanvasView = memo(function WallpaperCanvasView({
+  particlesEnabled,
+  isFullscreenPaused,
+  pauseOnFullscreen,
+  particleStyle,
+}: WallpaperCanvasViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const particlesEnabled = useDesktopStore((state) => state.particlesEnabled);
-  const isFullscreenPaused = useDesktopStore(
-    (state) => state.isFullscreenPaused,
-  );
-  const pauseOnFullscreen = useJournalStore(
-    (state) => state.wallpaper.pauseOnFullscreen,
-  );
-  const particleStyle = useJournalStore(
-    (state) => state.wallpaper.particleStyle,
-  );
   const effectiveFullscreenPaused = pauseOnFullscreen && isFullscreenPaused;
 
   useEffect(() => {
@@ -262,6 +264,28 @@ export const WallpaperCanvas = memo(function WallpaperCanvas() {
       ref={canvasRef}
       className="fixed inset-0 z-[1] w-full h-full pointer-events-none select-none"
       aria-hidden="true"
+    />
+  );
+});
+
+export const WallpaperCanvas = memo(function WallpaperCanvas() {
+  const particlesEnabled = useDesktopStore((state) => state.particlesEnabled);
+  const isFullscreenPaused = useDesktopStore(
+    (state) => state.isFullscreenPaused,
+  );
+  const pauseOnFullscreen = useJournalStore(
+    (state) => state.wallpaper.pauseOnFullscreen,
+  );
+  const particleStyle = useJournalStore(
+    (state) => state.wallpaper.particleStyle,
+  );
+
+  return (
+    <WallpaperCanvasView
+      particlesEnabled={particlesEnabled}
+      isFullscreenPaused={isFullscreenPaused}
+      pauseOnFullscreen={pauseOnFullscreen}
+      particleStyle={particleStyle}
     />
   );
 });

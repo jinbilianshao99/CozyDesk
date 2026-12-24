@@ -7,9 +7,11 @@ pub enum DesktopError {
     #[error("主窗口不存在: {0}")]
     WindowNotFound(String),
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     #[error("获取原生窗口句柄失败: {0}")]
     WindowHandle(String),
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     #[error("Win32 桌面底层操作失败 ({operation}): {detail}")]
     Win32 {
         operation: &'static str,

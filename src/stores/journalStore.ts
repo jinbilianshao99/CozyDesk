@@ -480,7 +480,7 @@ function normalizeLayoutMap(raw: unknown): Record<WidgetId, WidgetLayout> | null
   return validCount > 0 ? result : null;
 }
 
-function normalizeWallpaper(raw: unknown): WallpaperSettings {
+export function normalizeWallpaper(raw: unknown): WallpaperSettings {
   const defaults = createDefaultWallpaperSettings();
   if (!raw || typeof raw !== "object") return defaults;
   const obj = raw as Record<string, unknown>;

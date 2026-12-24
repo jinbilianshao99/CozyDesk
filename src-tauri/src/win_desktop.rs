@@ -26,6 +26,21 @@ pub(crate) fn rect_covers_monitor(win: (i32, i32, i32, i32), mon: (i32, i32, i32
     win.0 <= mon.0 + 1 && win.1 <= mon.1 + 1 && win.2 >= mon.2 - 1 && win.3 >= mon.3 - 1
 }
 
+/// Converts a target screen rectangle `(left, top, right, bottom)` into child
+/// `(x, y, width, height)` coordinates relative to a parent window's screen rect.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn compute_child_rect_in_parent(
+    target: (i32, i32, i32, i32),
+    parent: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    (
+        target.0 - parent.0,
+        target.1 - parent.1,
+        (target.2 - target.0).max(1),
+        (target.3 - target.1).max(1),
+    )
+}
+
 /// Returns `true` for desktop shell / taskbar window classes that should never
 /// count as a fullscreen foreground application.
 #[cfg(test)]
@@ -107,32 +122,84 @@ mod platform {
     use core::ffi::c_void;
     use std::fs;
     use std::path::Path;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::time::Duration;
 
     use tauri::WebviewWindow;
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+        MONITORINFO, MonitorFromPoint, MonitorFromWindow,
     };
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GWLP_HWNDPARENT, GetClassNameW,
-        GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, HWND_BOTTOM, IsIconic,
-        IsWindowVisible, SC_MINIMIZE, SPI_GETWORKAREA, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA,
-        SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-        SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, WINDOWPOS, WM_DISPLAYCHANGE,
-        WM_NCDESTROY, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW,
-        WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT,
+        GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+        HWND_BOTTOM, HWND_TOP, IsIconic, IsWindowVisible, LWA_ALPHA, SC_MINIMIZE, SMTO_NORMAL,
+        SPI_GETWORKAREA, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, SPIF_SENDCHANGE,
+        SPIF_UPDATEINIFILE, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        SendMessageTimeoutW, SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW,
+        SetWindowPos, ShowWindow, SystemParametersInfoW, WINDOWPOS, WM_DISPLAYCHANGE, WM_NCDESTROY,
+        WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WS_CAPTION, WS_CHILD,
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+        WS_THICKFRAME,
     };
     use windows::core::w;
 
     use super::{
-        is_ignored_shell_class_utf16, is_supported_system_wallpaper_ext, rect_covers_monitor,
-        strip_verbatim_prefix,
+        compute_child_rect_in_parent, is_ignored_shell_class_utf16,
+        is_supported_system_wallpaper_ext, rect_covers_monitor, strip_verbatim_prefix,
     };
     use crate::error::DesktopError;
 
     const DESKTOP_SUBCLASS_ID: usize = 0xC021_DE5C;
+    const WM_SPAWN_WORKER: u32 = 0x052C;
+
+    static WALLPAPER_HWND: AtomicIsize = AtomicIsize::new(0);
+    static WALLPAPER_PARENT_HWND: AtomicIsize = AtomicIsize::new(0);
+
+    #[derive(Debug, Clone, Copy)]
+    enum WallpaperHost {
+        /// Windows 10 / Windows 11 <=23H2: sibling top-level `WorkerW` behind `SHELLDLL_DefView`.
+        ClassicWorkerW { workerw: HWND },
+        /// Windows 11 24H2+: `SHELLDLL_DefView` and background `WorkerW` are children of `Progman`.
+        RaisedDesktop { progman: HWND, def_view: HWND },
+    }
+
+    impl WallpaperHost {
+        fn parent_hwnd(self) -> HWND {
+            match self {
+                Self::ClassicWorkerW { workerw } => workerw,
+                Self::RaisedDesktop { progman, .. } => progman,
+            }
+        }
+    }
+
+    /// Computes updated `GWL_STYLE` for the embedded wallpaper child window.
+    pub(crate) fn compute_wallpaper_style(current: isize) -> isize {
+        let strip = WS_POPUP.0
+            | WS_CAPTION.0
+            | WS_THICKFRAME.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0
+            | WS_SYSMENU.0;
+        (current & !(strip as isize)) | (WS_CHILD.0 as isize)
+    }
+
+    /// Computes updated `GWL_EXSTYLE` for the embedded wallpaper child window.
+    pub(crate) fn compute_wallpaper_ex_style(current: isize, needs_layered: bool) -> isize {
+        let mut next = (current
+            | WS_EX_TOOLWINDOW.0 as isize
+            | WS_EX_NOACTIVATE.0 as isize
+            | WS_EX_TRANSPARENT.0 as isize)
+            & !(WS_EX_APPWINDOW.0 as isize);
+        if needs_layered {
+            next |= WS_EX_LAYERED.0 as isize;
+        }
+        next
+    }
 
     /// Computes updated `GWL_EXSTYLE` for a desktop widget window:
     /// adds `WS_EX_TOOLWINDOW` and strips `WS_EX_APPWINDOW` so it stays hidden
@@ -323,6 +390,7 @@ mod platform {
                 if let Err(err) = apply_work_area_bounds(hwnd) {
                     tracing::warn!(%err, "failed to reapply work-area on WM_DISPLAYCHANGE");
                 }
+                reapply_attached_wallpaper_bounds();
             }
             WM_SETTINGCHANGE => {
                 if wparam.0 == SPI_SETWORKAREA.0 as usize
@@ -364,6 +432,317 @@ mod platform {
             }
         }
         Ok(())
+    }
+
+    fn primary_monitor_rect() -> Result<RECT, DesktopError> {
+        // SAFETY: Queries the primary monitor bounds using a read-only GDI call.
+        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+        if monitor.is_invalid() {
+            return Err(DesktopError::Win32 {
+                operation: "MonitorFromPoint(primary)",
+                detail: "MonitorFromPoint returned invalid HMONITOR".to_owned(),
+            });
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `info` is initialized with `cbSize` and outlives the synchronous call.
+        if !unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
+            return Err(DesktopError::Win32 {
+                operation: "GetMonitorInfoW(primary)",
+                detail: "GetMonitorInfoW returned FALSE".to_owned(),
+            });
+        }
+        Ok(info.rcMonitor)
+    }
+
+    fn probe_wallpaper_host(progman: HWND) -> Option<WallpaperHost> {
+        // 1. Check Windows 11 24H2+ Raised Desktop where both SHELLDLL_DefView and WorkerW
+        //    are direct child windows of Progman.
+        // SAFETY: Read-only child window lookups on Progman.
+        let progman_def_view =
+            unsafe { FindWindowExW(progman, None, w!("SHELLDLL_DefView"), None) }
+                .ok()
+                .filter(|h| !h.is_invalid());
+        let progman_workerw = unsafe { FindWindowExW(progman, None, w!("WorkerW"), None) }
+            .ok()
+            .filter(|h| !h.is_invalid());
+        if let (Some(def_view), Some(_workerw)) = (progman_def_view, progman_workerw) {
+            return Some(WallpaperHost::RaisedDesktop { progman, def_view });
+        }
+
+        // 2. Classic WorkerW (Windows 10 / Windows 11 <=23H2): locate the top-level window
+        //    containing SHELLDLL_DefView, then pick the sibling WorkerW immediately after it.
+        let mut search = ShellOwnerSearch { owner: None };
+        let lparam = LPARAM((&raw mut search) as isize);
+        // SAFETY: `search` outlives the synchronous `EnumWindows` callback.
+        let _ = unsafe { EnumWindows(Some(enum_windows_find_shell_host), lparam) };
+        if let Some(shell_host) = search.owner {
+            // SAFETY: Looks up the next sibling top-level `WorkerW` after `shell_host`.
+            if let Ok(workerw) = unsafe { FindWindowExW(None, shell_host, w!("WorkerW"), None) }
+                && !workerw.is_invalid()
+            {
+                return Some(WallpaperHost::ClassicWorkerW { workerw });
+            }
+        }
+
+        None
+    }
+
+    fn find_wallpaper_host() -> Option<WallpaperHost> {
+        // SAFETY: Read-only lookup for the top-level `Progman` desktop shell window.
+        let progman = unsafe { FindWindowW(w!("Progman"), None) }
+            .ok()
+            .filter(|h| !h.is_invalid())?;
+
+        // Trigger Explorer to spawn the background WorkerW layer beneath desktop icons.
+        let mut result: usize = 0;
+        // SAFETY: Standard undocumented `0x052C` trigger used by live wallpaper hosts.
+        let _ = unsafe {
+            SendMessageTimeoutW(
+                progman,
+                WM_SPAWN_WORKER,
+                WPARAM(0xD),
+                LPARAM(0x1),
+                SMTO_NORMAL,
+                1000,
+                Some(&raw mut result),
+            )
+        };
+
+        if let Some(host) = probe_wallpaper_host(progman) {
+            return Some(host);
+        }
+
+        // Fallback trigger with zero arguments for older Windows 10 Explorer builds.
+        let _ = unsafe {
+            SendMessageTimeoutW(
+                progman,
+                WM_SPAWN_WORKER,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_NORMAL,
+                1000,
+                Some(&raw mut result),
+            )
+        };
+        std::thread::sleep(Duration::from_millis(50));
+
+        probe_wallpaper_host(progman)
+    }
+
+    fn reapply_attached_wallpaper_bounds() {
+        let wp_raw = WALLPAPER_HWND.load(Ordering::Relaxed);
+        let parent_raw = WALLPAPER_PARENT_HWND.load(Ordering::Relaxed);
+        if wp_raw == 0 || parent_raw == 0 {
+            return;
+        }
+        let wp_hwnd = HWND(wp_raw as *mut c_void);
+        let parent_hwnd = HWND(parent_raw as *mut c_void);
+
+        let Ok(mon) = primary_monitor_rect() else {
+            return;
+        };
+        let mut parent_rect = RECT::default();
+        // SAFETY: Reads the screen bounds of the recorded WorkerW/Progman parent.
+        if unsafe { GetWindowRect(parent_hwnd, &raw mut parent_rect) }.is_err() {
+            return;
+        }
+        let (x, y, w, h) = compute_child_rect_in_parent(
+            (mon.left, mon.top, mon.right, mon.bottom),
+            (
+                parent_rect.left,
+                parent_rect.top,
+                parent_rect.right,
+                parent_rect.bottom,
+            ),
+        );
+        // SAFETY: Resizes our attached wallpaper window without altering z-order or focus.
+        let _ = unsafe {
+            SetWindowPos(
+                wp_hwnd,
+                HWND::default(),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+    }
+
+    /// Embeds the dedicated `wallpaper` HWND directly beneath `SHELLDLL_DefView`
+    /// desktop icons using classic `WorkerW` (Win10/Win11 <=23H2) or `Progman`
+    /// child layering (Win11 24H2+).
+    pub fn attach_to_workerw(hwnd: HWND, initially_visible: bool) -> Result<bool, DesktopError> {
+        let Some(host) = find_wallpaper_host() else {
+            tracing::warn!(
+                "WorkerW wallpaper host not found (check Windows visual effects: 'Animate controls and elements inside windows'); falling back to single-window mode"
+            );
+            // SAFETY: Keeps our own unattached wallpaper window hidden.
+            let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+            WALLPAPER_HWND.store(0, Ordering::Relaxed);
+            WALLPAPER_PARENT_HWND.store(0, Ordering::Relaxed);
+            return Ok(false);
+        };
+
+        let parent = host.parent_hwnd();
+        let mon = primary_monitor_rect()?;
+        let mut parent_rect = RECT::default();
+        // SAFETY: Queries the host window's screen coordinates to align the child rect.
+        unsafe { GetWindowRect(parent, &raw mut parent_rect) }.map_err(|err| {
+            DesktopError::Win32 {
+                operation: "GetWindowRect(wallpaper_host)",
+                detail: err.to_string(),
+            }
+        })?;
+        let (x, y, w, h) = compute_child_rect_in_parent(
+            (mon.left, mon.top, mon.right, mon.bottom),
+            (
+                parent_rect.left,
+                parent_rect.top,
+                parent_rect.right,
+                parent_rect.bottom,
+            ),
+        );
+
+        let needs_layered = matches!(host, WallpaperHost::RaisedDesktop { .. });
+        // SAFETY: Updates style bits on our own wallpaper window before reparenting.
+        let current_style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+        let next_style = compute_wallpaper_style(current_style);
+        let current_ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        let next_ex = compute_wallpaper_ex_style(current_ex, needs_layered);
+
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+        }
+
+        let vis_flag = if initially_visible {
+            SWP_SHOWWINDOW
+        } else {
+            SWP_HIDEWINDOW
+        };
+
+        match host {
+            WallpaperHost::RaisedDesktop { progman, def_view } => {
+                // SAFETY: `WS_EX_LAYERED` is set above; alpha 255 keeps hardware composition smooth.
+                let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA) };
+                let _ = unsafe { SetParent(hwnd, progman) };
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        def_view,
+                        x,
+                        y,
+                        w,
+                        h,
+                        vis_flag | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    )
+                }
+                .map_err(|err| DesktopError::Win32 {
+                    operation: "SetWindowPos(wallpaper_raised)",
+                    detail: err.to_string(),
+                })?;
+                tracing::info!(
+                    hwnd = ?hwnd.0,
+                    progman = ?progman.0,
+                    def_view = ?def_view.0,
+                    x,
+                    y,
+                    w,
+                    h,
+                    initially_visible,
+                    "attached wallpaper window to Progman beneath SHELLDLL_DefView (Win11 24H2+)"
+                );
+            }
+            WallpaperHost::ClassicWorkerW { workerw } => {
+                // SAFETY: Reparents our wallpaper window into the sibling WorkerW behind icons.
+                let _ = unsafe { SetParent(hwnd, workerw) };
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOP,
+                        x,
+                        y,
+                        w,
+                        h,
+                        vis_flag | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    )
+                }
+                .map_err(|err| DesktopError::Win32 {
+                    operation: "SetWindowPos(wallpaper_workerw)",
+                    detail: err.to_string(),
+                })?;
+                tracing::info!(
+                    hwnd = ?hwnd.0,
+                    workerw = ?workerw.0,
+                    x,
+                    y,
+                    w,
+                    h,
+                    initially_visible,
+                    "attached wallpaper window to classic WorkerW behind desktop icons"
+                );
+            }
+        }
+
+        WALLPAPER_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+        WALLPAPER_PARENT_HWND.store(parent.0 as isize, Ordering::Relaxed);
+        Ok(true)
+    }
+
+    pub fn attach_wallpaper_layer(
+        window: &WebviewWindow,
+        initially_visible: bool,
+    ) -> Result<bool, DesktopError> {
+        let hwnd = extract_hwnd(window)?;
+        attach_to_workerw(hwnd, initially_visible)
+    }
+
+    pub fn set_wallpaper_visible(
+        window: &WebviewWindow,
+        visible: bool,
+    ) -> Result<(), DesktopError> {
+        let hwnd = extract_hwnd(window)?;
+        // SAFETY: Toggles visibility of our own wallpaper window without stealing focus.
+        let _ = unsafe { ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE }) };
+        if !visible {
+            let parent_raw = WALLPAPER_PARENT_HWND.load(Ordering::Relaxed);
+            if parent_raw != 0 {
+                let parent = HWND(parent_raw as *mut c_void);
+                // SAFETY: Requests Explorer to repaint the native static wallpaper underneath.
+                let _ = unsafe { InvalidateRect(parent, None, BOOL(1)) };
+            }
+        }
+        Ok(())
+    }
+
+    pub fn detach_wallpaper_layer(window: &WebviewWindow) {
+        let Ok(hwnd) = extract_hwnd(window) else {
+            return;
+        };
+        let parent_raw = WALLPAPER_PARENT_HWND.swap(0, Ordering::Relaxed);
+        WALLPAPER_HWND.store(0, Ordering::Relaxed);
+        // SAFETY: Hides and detaches our wallpaper child window cleanly on exit.
+        let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+        let _ = unsafe { SetParent(hwnd, HWND::default()) };
+        if parent_raw != 0 {
+            let parent = HWND(parent_raw as *mut c_void);
+            let _ = unsafe { InvalidateRect(parent, None, BOOL(1)) };
+        }
+    }
+
+    pub fn cursor_pos_relative_to_window(window_hwnd_raw: isize) -> Option<(i32, i32)> {
+        let mut pt = POINT::default();
+        // SAFETY: Queries current cursor position in screen coordinates.
+        unsafe { GetCursorPos(&raw mut pt) }.ok()?;
+        let hwnd = HWND(window_hwnd_raw as *mut c_void);
+        let mut rect = RECT::default();
+        // SAFETY: Reads the window's screen bounding rectangle.
+        unsafe { GetWindowRect(hwnd, &raw mut rect) }.ok()?;
+        Some((pt.x - rect.left, pt.y - rect.top))
     }
 
     pub fn attach_desktop_bottom(window: &WebviewWindow) -> Result<(), DesktopError> {
@@ -564,6 +943,31 @@ mod platform {
             assert!(should_block_syscommand((SC_MINIMIZE as usize) | 0x0002));
             assert!(!should_block_syscommand(0xF010)); // SC_MOVE
         }
+
+        #[test]
+        fn wallpaper_style_sets_child_and_strips_chrome() {
+            let input = (WS_POPUP.0 | WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0) as isize;
+            let result = compute_wallpaper_style(input);
+            assert_ne!(result & WS_CHILD.0 as isize, 0);
+            assert_eq!(result & WS_POPUP.0 as isize, 0);
+            assert_eq!(result & WS_CAPTION.0 as isize, 0);
+            assert_eq!(result & WS_THICKFRAME.0 as isize, 0);
+            assert_eq!(result & WS_SYSMENU.0 as isize, 0);
+        }
+
+        #[test]
+        fn wallpaper_ex_style_sets_tool_noactivate_transparent_and_optional_layered() {
+            let input = WS_EX_APPWINDOW.0 as isize;
+            let classic = compute_wallpaper_ex_style(input, false);
+            assert_ne!(classic & WS_EX_TOOLWINDOW.0 as isize, 0);
+            assert_ne!(classic & WS_EX_NOACTIVATE.0 as isize, 0);
+            assert_ne!(classic & WS_EX_TRANSPARENT.0 as isize, 0);
+            assert_eq!(classic & WS_EX_APPWINDOW.0 as isize, 0);
+            assert_eq!(classic & WS_EX_LAYERED.0 as isize, 0);
+
+            let raised = compute_wallpaper_ex_style(input, true);
+            assert_ne!(raised & WS_EX_LAYERED.0 as isize, 0);
+        }
     }
 }
 
@@ -577,6 +981,27 @@ mod platform {
     pub fn attach_desktop_bottom(_window: &WebviewWindow) -> Result<(), DesktopError> {
         tracing::warn!("win_desktop integration is Windows-only; skipping on current target");
         Ok(())
+    }
+
+    pub fn attach_wallpaper_layer(
+        window: &WebviewWindow,
+        _initially_visible: bool,
+    ) -> Result<bool, DesktopError> {
+        let _ = window.hide();
+        Ok(false)
+    }
+
+    pub fn set_wallpaper_visible(
+        _window: &WebviewWindow,
+        _visible: bool,
+    ) -> Result<(), DesktopError> {
+        Ok(())
+    }
+
+    pub fn detach_wallpaper_layer(_window: &WebviewWindow) {}
+
+    pub fn cursor_pos_relative_to_window(_window_hwnd_raw: isize) -> Option<(i32, i32)> {
+        None
     }
 
     pub fn reapply_desktop_bottom(_window: &WebviewWindow) -> Result<(), DesktopError> {
@@ -606,6 +1031,30 @@ mod platform {
 /// Attaches the CozyDesk main window to the Windows desktop-bottom layer.
 pub fn attach_desktop_bottom(window: &WebviewWindow) -> Result<(), DesktopError> {
     platform::attach_desktop_bottom(window)
+}
+
+/// Embeds the dedicated `wallpaper` window behind desktop icons (`WorkerW` / `Progman`).
+pub fn attach_wallpaper_layer(
+    window: &WebviewWindow,
+    initially_visible: bool,
+) -> Result<bool, DesktopError> {
+    platform::attach_wallpaper_layer(window, initially_visible)
+}
+
+/// Shows or hides the embedded `wallpaper` window and repaints the parent when hiding.
+pub fn set_wallpaper_visible(window: &WebviewWindow, visible: bool) -> Result<(), DesktopError> {
+    platform::set_wallpaper_visible(window, visible)
+}
+
+/// Detaches and hides the `wallpaper` window cleanly on exit.
+pub fn detach_wallpaper_layer(window: &WebviewWindow) {
+    platform::detach_wallpaper_layer(window);
+}
+
+/// Returns the cursor position relative to the window's top-left screen corner.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn cursor_pos_relative_to_window(window_hwnd_raw: isize) -> Option<(i32, i32)> {
+    platform::cursor_pos_relative_to_window(window_hwnd_raw)
 }
 
 /// Re-applies desktop ownership, primary work-area geometry, and `HWND_BOTTOM` z-order.
@@ -688,5 +1137,23 @@ mod tests {
         assert!(is_ignored_shell_class_utf16(&tray));
         assert!(is_ignored_shell_class_utf16(&sec_tray));
         assert!(!is_ignored_shell_class_utf16(&chrome));
+    }
+
+    #[test]
+    fn computes_child_rect_for_single_and_negative_offset_monitors() {
+        assert_eq!(
+            compute_child_rect_in_parent((0, 0, 1920, 1080), (0, 0, 1920, 1080)),
+            (0, 0, 1920, 1080)
+        );
+        // Primary monitor at (0,0) inside a spanned virtual WorkerW starting at (-1920, 0).
+        assert_eq!(
+            compute_child_rect_in_parent((0, 0, 2560, 1440), (-1920, 0, 2560, 1440)),
+            (1920, 0, 2560, 1440)
+        );
+        // Degenerate rects clamp width/height to >= 1.
+        assert_eq!(
+            compute_child_rect_in_parent((10, 20, 10, 15), (0, 0, 100, 100)),
+            (10, 20, 1, 1)
+        );
     }
 }

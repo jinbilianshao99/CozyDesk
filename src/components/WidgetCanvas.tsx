@@ -101,6 +101,7 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
       }}
     >
       <div
+        data-cozy-interactive="true"
         className={`relative w-full h-full rounded-[18px] transition-shadow ${
           !layoutLocked
             ? "ring-2 ring-dashed ring-cozy-peach/85 shadow-journal"

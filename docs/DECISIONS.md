@@ -42,3 +42,12 @@
 - **性能优化**：
   - Vite `manualChunks` 将 `react`/`react-dom`/`react-rnd`/`zustand`、`framer-motion`、`lunar-javascript` 拆分为独立 vendor chunk，消除单文件超 500kB 告警。
   - `PomodoroWidget` 仅在运行态挂载 CSS 热气动画与 `250ms` 计时器；`CountdownWidget` 无后台定时器；`WallpaperCanvas` 在关闭或全屏时完全停止 `requestAnimationFrame`。
+
+## ADR-008：Tauri v2 双窗口分离架构与 `WorkerW` / `Progman` 图标下层渲染
+- **背景**：单窗口方案中，`main` 通过 `GWLP_HWNDPARENT` 贴附在桌面壳层之上并维持 `HWND_BOTTOM`，但仍位于 `SHELLDLL_DefView`（桌面图标层）上方；非「原生透明」模式下渲染的静态图片/动态视频壁纸会直接遮挡桌面图标，仅靠 `WS_EX_TRANSPARENT` 无法解决视觉遮挡。
+- **决策**：
+  1. 拆分为两个 Tauri 窗口：`wallpaper`（`index.html?window=wallpaper`，`transparent: false`，`visible: false`，`focus: false`，`skipTaskbar: true`）专职渲染 `WallpaperLayerView` 与 `WallpaperCanvasView`；`main` 始终保持 `transparent: true`，仅渲染手账卡片、顶部栏、每日语录贴片与设置面板。
+  2. `src-tauri/src/win_desktop.rs` 新增 `attach_to_workerw`，向 `Progman` 发送 `0x052C` 并同时兼容 **Windows 10 / Win11 ≤23H2**（经典兄弟 `WorkerW`）与 **Windows 11 24H2+**（`Raised Desktop`：`Progman` 子窗口 + `WS_EX_LAYERED` + `SetWindowPos` 插在 `SHELLDLL_DefView` 正下方），将 `wallpaper` 嵌入桌面图标下方。启动与「重新贴合桌面底层」时均严格先挂载 `wallpaper`、再贴合 `main`。
+  3. 同步机制：通过 `sync_wallpaper_state` → `emit_to("wallpaper", "wallpaper-changed", ...)` 实时推送壁纸配置；`wallpaper` 启动时读取 `get_wallpaper_state` / `load_store` 恢复上次配置；切换至 `"transparent"` 模式时隐藏 `wallpaper` 窗口并 `InvalidateRect` 刷新原生壁纸。
+  4. 智能鼠标穿透：在 `main` 窗口锁定且未打开设置面板时，前端采集 `[data-cozy-interactive="true"]` 交互区域矩形上报给 Rust；Windows 后台线程轮询光标位置并仅在跨越边界时通过 `run_on_main_thread` 动态切换 `WS_EX_TRANSPARENT`，使空白透明区域可直接点击底层桌面图标，同时卡片区域保持完整交互。
+  5. 若环境未生成 `WorkerW`（例如关闭了系统窗口动画），自动回退至单窗口并在开启穿透时隐藏兜底壁纸层。

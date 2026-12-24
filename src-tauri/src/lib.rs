@@ -10,7 +10,7 @@ use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 use tracing_subscriber::EnvFilter;
 
-use crate::state::{AppState, MAIN_WINDOW_LABEL};
+use crate::state::{AppState, MAIN_WINDOW_LABEL, WALLPAPER_WINDOW_LABEL};
 
 fn init_tracing() {
     let filter =
@@ -34,7 +34,46 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
         .setup(|app| {
-            let initial_state = app.state::<AppState>().snapshot()?;
+            // Authorize built-in wallpaper assets before the wallpaper webview initializes.
+            wallpaper::authorize_builtin_wallpapers_scope(app.handle());
+
+            // Pre-load initial wallpaper settings so the wallpaper window mounts with the
+            // right visibility and avoids flashing opaque cream over native transparent mode.
+            let initial_is_transparent = match storage::load_store(app.handle()) {
+                Ok(Some(store)) => {
+                    if let Some(wp) = store.get("wallpaper").cloned() {
+                        let transparent = state::is_wallpaper_mode_transparent(Some(&wp));
+                        let _ = app.state::<AppState>().set_wallpaper_state(wp);
+                        transparent
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            };
+
+            // CRITICAL ORDER: embed `wallpaper` beneath SHELLDLL_DefView FIRST (sending 0x052C
+            // can relocate SHELLDLL_DefView), then attach `main` to the desktop owner layer.
+            let wallpaper_behind_icons =
+                if let Some(wp_window) = app.get_webview_window(WALLPAPER_WINDOW_LABEL) {
+                    match win_desktop::attach_wallpaper_layer(&wp_window, !initial_is_transparent) {
+                        Ok(attached) => attached,
+                        Err(err) => {
+                            tracing::error!(%err, "failed to attach wallpaper window to WorkerW");
+                            false
+                        }
+                    }
+                } else {
+                    tracing::warn!(
+                        label = WALLPAPER_WINDOW_LABEL,
+                        "wallpaper window missing during setup"
+                    );
+                    false
+                };
+
+            let initial_state = app
+                .state::<AppState>()
+                .set_wallpaper_behind_icons(wallpaper_behind_icons)?;
 
             if let Err(err) = tray::setup_tray(app.handle(), initial_state) {
                 tracing::error!(%err, "failed to initialize system tray");
@@ -52,8 +91,8 @@ pub fn run() {
                 );
             }
 
-            wallpaper::authorize_builtin_wallpapers_scope(app.handle());
             state::spawn_fullscreen_watcher(app.handle().clone());
+            state::spawn_cursor_passthrough_watcher(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -62,6 +101,9 @@ pub fn run() {
             commands::set_particles_enabled,
             commands::get_desktop_state,
             commands::get_fullscreen_state,
+            commands::get_wallpaper_state,
+            commands::sync_wallpaper_state,
+            commands::set_interactive_regions,
             commands::reapply_desktop_bottom,
             commands::load_store,
             commands::save_store,
@@ -75,7 +117,19 @@ pub fn run() {
             commands::import_store_backup,
         ]);
 
-    if let Err(err) = builder.run(tauri::generate_context!()) {
-        tracing::error!(%err, "fatal error while running CozyDesk");
-    }
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(err) => {
+            tracing::error!(%err, "fatal error while building CozyDesk");
+            return;
+        }
+    };
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event
+            && let Some(wp_window) = app_handle.get_webview_window(WALLPAPER_WINDOW_LABEL)
+        {
+            win_desktop::detach_wallpaper_layer(&wp_window);
+        }
+    });
 }

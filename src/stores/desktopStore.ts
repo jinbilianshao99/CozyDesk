@@ -51,6 +51,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   clickThrough: false,
   layoutLocked: true,
   particlesEnabled: true,
+  wallpaperBehindIcons: false,
   isTauri: isTauriRuntime(),
   isSyncing: false,
   isFullscreenPaused: false,
@@ -72,6 +73,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
         clickThrough: initial.clickThrough,
         layoutLocked: initial.layoutLocked,
         particlesEnabled: initial.particlesEnabled,
+        wallpaperBehindIcons: initial.wallpaperBehindIcons,
         isFullscreenPaused: isFullscreen,
       });
     } catch (error) {
@@ -89,6 +91,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
             clickThrough: next.clickThrough,
             layoutLocked: next.layoutLocked,
             particlesEnabled: next.particlesEnabled,
+            wallpaperBehindIcons: next.wallpaperBehindIcons,
             lastActionText: `托盘/系统同步 ${formatNow()}`,
           });
         }),
@@ -176,6 +179,9 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
         particlesEnabled: isTauriRuntime()
           ? next.particlesEnabled
           : prev.particlesEnabled,
+        wallpaperBehindIcons: isTauriRuntime()
+          ? next.wallpaperBehindIcons
+          : prev.wallpaperBehindIcons,
         interactionCount: prev.interactionCount + 1,
         lastActionText: `${enabled ? "已开启穿透" : "已关闭穿透"} · ${formatNow()}`,
       });
@@ -197,6 +203,9 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
         particlesEnabled: isTauriRuntime()
           ? next.particlesEnabled
           : prev.particlesEnabled,
+        wallpaperBehindIcons: isTauriRuntime()
+          ? next.wallpaperBehindIcons
+          : prev.wallpaperBehindIcons,
         interactionCount: prev.interactionCount + 1,
         lastActionText: `${locked ? "已锁定并保存排版" : "已进入自由排版模式"} · ${formatNow()}`,
       });
@@ -216,6 +225,9 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
         particlesEnabled: next.particlesEnabled,
         clickThrough: isTauriRuntime() ? next.clickThrough : prev.clickThrough,
         layoutLocked: isTauriRuntime() ? next.layoutLocked : prev.layoutLocked,
+        wallpaperBehindIcons: isTauriRuntime()
+          ? next.wallpaperBehindIcons
+          : prev.wallpaperBehindIcons,
         interactionCount: prev.interactionCount + 1,
         lastActionText: `${enabled ? "已开启氛围粒子" : "已关闭氛围粒子"} · ${formatNow()}`,
       });
@@ -232,7 +244,9 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     set({ isSyncing: true, errorMessage: null });
     try {
       await reapplyNativeDesktopBottom();
+      const refreshed = await fetchDesktopState();
       set((state) => ({
+        wallpaperBehindIcons: refreshed.wallpaperBehindIcons,
         interactionCount: state.interactionCount + 1,
         lastActionText: `已重新贴底 · ${formatNow()}`,
       }));

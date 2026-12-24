@@ -5,6 +5,14 @@ export interface DesktopModeState {
   clickThrough: boolean;
   layoutLocked: boolean;
   particlesEnabled: boolean;
+  wallpaperBehindIcons: boolean;
+}
+
+export interface InteractiveRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface FullscreenStatePayload {
@@ -30,6 +38,7 @@ export interface BuiltinWallpaper {
 const EVENT_DESKTOP_STATE_CHANGED = "desktop-state-changed";
 const EVENT_FULLSCREEN_STATE_CHANGED = "fullscreen-state-changed";
 const EVENT_OPEN_SETTINGS = "open-settings-panel";
+const EVENT_WALLPAPER_CHANGED = "wallpaper-changed";
 const BROWSER_STORE_KEY = "cozydesk_store_v1";
 
 export function isTauriRuntime(): boolean {
@@ -45,7 +54,12 @@ export function toAssetUrl(filePath: string): string {
 
 export async function fetchDesktopState(): Promise<DesktopModeState> {
   if (!isTauriRuntime()) {
-    return { clickThrough: false, layoutLocked: true, particlesEnabled: true };
+    return {
+      clickThrough: false,
+      layoutLocked: true,
+      particlesEnabled: true,
+      wallpaperBehindIcons: false,
+    };
   }
   return invoke<DesktopModeState>("get_desktop_state");
 }
@@ -57,6 +71,30 @@ export async function fetchFullscreenState(): Promise<boolean> {
   return invoke<boolean>("get_fullscreen_state");
 }
 
+export async function fetchWallpaperState<T>(): Promise<T | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<T | null>("get_wallpaper_state");
+}
+
+export async function syncNativeWallpaperState<T>(wallpaper: T): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>("sync_wallpaper_state", { wallpaper });
+}
+
+export async function setNativeInteractiveRegions(
+  fullInteractive: boolean,
+  regions: InteractiveRect[],
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>("set_interactive_regions", { fullInteractive, regions });
+}
+
 export async function setNativeClickThrough(
   enabled: boolean,
 ): Promise<DesktopModeState> {
@@ -65,6 +103,7 @@ export async function setNativeClickThrough(
       clickThrough: enabled,
       layoutLocked: true,
       particlesEnabled: true,
+      wallpaperBehindIcons: false,
     };
   }
   return invoke<DesktopModeState>("set_click_through", { enabled });
@@ -78,6 +117,7 @@ export async function setNativeLayoutLocked(
       clickThrough: false,
       layoutLocked: locked,
       particlesEnabled: true,
+      wallpaperBehindIcons: false,
     };
   }
   return invoke<DesktopModeState>("set_layout_locked", { locked });
@@ -91,6 +131,7 @@ export async function setNativeParticlesEnabled(
       clickThrough: false,
       layoutLocked: true,
       particlesEnabled: enabled,
+      wallpaperBehindIcons: false,
     };
   }
   return invoke<DesktopModeState>("set_particles_enabled", { enabled });
@@ -157,6 +198,17 @@ export async function subscribeOpenSettings(
   }
   return listen<void>(EVENT_OPEN_SETTINGS, () => {
     handler();
+  });
+}
+
+export async function subscribeWallpaperChanged<T>(
+  handler: (wallpaper: T) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<T>(EVENT_WALLPAPER_CHANGED, (event) => {
+    handler(event.payload);
   });
 }
 

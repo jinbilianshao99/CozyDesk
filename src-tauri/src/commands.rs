@@ -1,14 +1,14 @@
 use std::path::Path;
 
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
 use crate::error::DesktopError;
 use crate::state::{
-    AppState, DesktopModeState, MAIN_WINDOW_LABEL, apply_click_through, apply_layout_locked,
-    apply_particles_enabled,
+    AppState, DesktopModeState, InteractiveRect, apply_click_through, apply_interactive_regions,
+    apply_layout_locked, apply_particles_enabled, apply_wallpaper_state, reapply_desktop_layers,
 };
 use crate::storage;
 use crate::wallpaper::{self, BuiltinWallpaper, ImportedWallpaper};
@@ -47,13 +47,33 @@ pub fn get_fullscreen_state(state: State<'_, AppState>) -> bool {
     state.is_fullscreen_occluded()
 }
 
-/// Re-attaches the main window to the desktop owner layer, work-area bounds, and `HWND_BOTTOM`.
+/// Returns the last synced wallpaper configuration JSON, if available.
+#[tauri::command]
+pub fn get_wallpaper_state(state: State<'_, AppState>) -> Result<Option<Value>, DesktopError> {
+    state.get_wallpaper_state()
+}
+
+/// Synchronizes wallpaper settings to the dedicated `wallpaper` window via Tauri event.
+#[tauri::command]
+pub fn sync_wallpaper_state(app: AppHandle, wallpaper: Value) -> Result<(), DesktopError> {
+    apply_wallpaper_state(&app, wallpaper)
+}
+
+/// Updates the interactive screen-space hit-test rectangles reported by `main`.
+#[tauri::command]
+pub fn set_interactive_regions(
+    app: AppHandle,
+    full_interactive: bool,
+    regions: Vec<InteractiveRect>,
+) -> Result<(), DesktopError> {
+    apply_interactive_regions(&app, full_interactive, regions)
+}
+
+/// Re-attaches `wallpaper` beneath desktop icons first, then re-applies `main` desktop-bottom state.
 #[tauri::command]
 pub fn reapply_desktop_bottom(app: AppHandle) -> Result<(), DesktopError> {
-    let window = app
-        .get_webview_window(MAIN_WINDOW_LABEL)
-        .ok_or_else(|| DesktopError::WindowNotFound(MAIN_WINDOW_LABEL.to_owned()))?;
-    win_desktop::reapply_desktop_bottom(&window)
+    let _ = reapply_desktop_layers(&app)?;
+    Ok(())
 }
 
 /// Reads persisted CozyDesk journal data from `%APPDATA%\CozyDesk\store.json`.
