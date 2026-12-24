@@ -48,4 +48,4 @@ jobs:
             "src-tauri/target/release/bundle/msi/CozyDesk_${VERSION}_x64_zh-CN.msi" \
             --target "${{ github.sha }}" \
             --title "CozyDesk v${VERSION} — 内置壁纸库与全屏自动休眠" \
-            --notes "接入根目录 data/ 的 4 组静态/动态配对壁纸库，新增壁纸淡入淡出过渡、全屏应用自动休眠与内置壁纸库设置面板。完整变更见 CHANGELOG.md。"
+            --notes "修复壁纸遮挡桌面图标：壁纸改为独立窗口嵌入桌面图标下层，锁定后空白区域可智能穿透到桌面图标。完整变更见 CHANGELOG.md。"
