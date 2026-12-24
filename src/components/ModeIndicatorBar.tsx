@@ -34,6 +34,14 @@ export function ModeIndicatorBar() {
 
   const saveStatus = useJournalStore((state) => state.saveStatus);
   const saveError = useJournalStore((state) => state.saveError);
+  const wallpaper = useJournalStore((state) => state.wallpaper);
+  const hasVideoWallpaper =
+    (wallpaper.mode === "builtin" && wallpaper.builtinType === "video") ||
+    (wallpaper.mode === "custom" && wallpaper.customKind === "video");
+  const showFullscreenSleepPill =
+    wallpaper.pauseOnFullscreen &&
+    isFullscreenPaused &&
+    (particlesEnabled || hasVideoWallpaper);
 
   return (
     <motion.header
@@ -52,7 +60,7 @@ export function ModeIndicatorBar() {
             <h1 className="font-display text-sm font-semibold text-cozy-cocoa tracking-wide flex items-center gap-1.5">
               CozyDesk
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-cozy-beige text-cozy-latte border border-cozy-border">
-                v0.4
+                v0.5
               </span>
             </h1>
             <p className="text-[10px] text-cozy-latte truncate max-w-[200px]">
@@ -78,7 +86,7 @@ export function ModeIndicatorBar() {
             {clickThrough ? "穿透" : "交互"}
           </span>
 
-          {isFullscreenPaused && particlesEnabled && (
+          {showFullscreenSleepPill && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-cozy-star/30 border-cozy-star-stroke/45 text-cozy-cocoa">
               <PauseCircle className="w-3 h-3 text-cozy-star-stroke" />
               全屏节能

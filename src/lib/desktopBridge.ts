@@ -18,6 +18,15 @@ export interface ImportedWallpaper {
   canSyncSystem: boolean;
 }
 
+export interface BuiltinWallpaper {
+  id: string;
+  name: string;
+  path: string;
+  type: "static" | "video";
+  fileName: string;
+  canSyncSystem: boolean;
+}
+
 const EVENT_DESKTOP_STATE_CHANGED = "desktop-state-changed";
 const EVENT_FULLSCREEN_STATE_CHANGED = "fullscreen-state-changed";
 const EVENT_OPEN_SETTINGS = "open-settings-panel";
@@ -92,6 +101,13 @@ export async function reapplyNativeDesktopBottom(): Promise<void> {
     return;
   }
   await invoke<void>("reapply_desktop_bottom");
+}
+
+export async function listBuiltinWallpapers(): Promise<BuiltinWallpaper[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<BuiltinWallpaper[]>("list_builtin_wallpapers");
 }
 
 export async function pickAndImportWallpaper(): Promise<ImportedWallpaper | null> {

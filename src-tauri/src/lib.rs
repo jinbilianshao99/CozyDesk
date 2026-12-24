@@ -52,6 +52,7 @@ pub fn run() {
                 );
             }
 
+            wallpaper::authorize_builtin_wallpapers_scope(app.handle());
             state::spawn_fullscreen_watcher(app.handle().clone());
             Ok(())
         })
@@ -64,6 +65,7 @@ pub fn run() {
             commands::reapply_desktop_bottom,
             commands::load_store,
             commands::save_store,
+            commands::list_builtin_wallpapers,
             commands::pick_and_import_wallpaper,
             commands::sync_system_wallpaper,
             commands::get_autostart_enabled,

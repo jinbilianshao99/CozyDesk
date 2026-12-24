@@ -112,9 +112,13 @@ export const WallpaperCanvas = memo(function WallpaperCanvas() {
   const isFullscreenPaused = useDesktopStore(
     (state) => state.isFullscreenPaused,
   );
+  const pauseOnFullscreen = useJournalStore(
+    (state) => state.wallpaper.pauseOnFullscreen,
+  );
   const particleStyle = useJournalStore(
     (state) => state.wallpaper.particleStyle,
   );
+  const effectiveFullscreenPaused = pauseOnFullscreen && isFullscreenPaused;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -123,7 +127,7 @@ export const WallpaperCanvas = memo(function WallpaperCanvas() {
     if (!ctx) return;
 
     const shouldRun = () =>
-      particlesEnabled && !isFullscreenPaused && !document.hidden;
+      particlesEnabled && !effectiveFullscreenPaused && !document.hidden;
 
     const clearCanvas = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -251,7 +255,7 @@ export const WallpaperCanvas = memo(function WallpaperCanvas() {
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [particlesEnabled, isFullscreenPaused, particleStyle]);
+  }, [particlesEnabled, effectiveFullscreenPaused, particleStyle]);
 
   return (
     <canvas

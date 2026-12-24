@@ -11,7 +11,7 @@ use crate::state::{
     apply_particles_enabled,
 };
 use crate::storage;
-use crate::wallpaper::{self, ImportedWallpaper};
+use crate::wallpaper::{self, BuiltinWallpaper, ImportedWallpaper};
 use crate::win_desktop;
 
 /// Toggles native click-through mode (`WS_EX_TRANSPARENT`).
@@ -89,12 +89,24 @@ pub async fn pick_and_import_wallpaper(
     })?
 }
 
-/// Synchronizes the Windows static desktop wallpaper to an imported image inside
-/// `%APPDATA%\CozyDesk\wallpapers` via `SystemParametersInfoW`.
+/// Scans the built-in `data/` directory and returns categorized static/video wallpapers.
+#[tauri::command]
+pub fn list_builtin_wallpapers(app: AppHandle) -> Result<Vec<BuiltinWallpaper>, DesktopError> {
+    wallpaper::list_builtin_wallpapers(&app)
+}
+
+/// Synchronizes the Windows static desktop wallpaper to an imported or built-in image
+/// via `SystemParametersInfoW`.
 #[tauri::command]
 pub fn sync_system_wallpaper(app: AppHandle, path: String) -> Result<(), DesktopError> {
-    let managed_dir = wallpaper::resolve_wallpapers_dir(&app)?;
-    let validated = wallpaper::validate_managed_wallpaper_path(Path::new(&path), &managed_dir)?;
+    let mut allowed_dirs = Vec::new();
+    if let Ok(managed_dir) = wallpaper::resolve_wallpapers_dir(&app) {
+        allowed_dirs.push(managed_dir);
+    }
+    if let Some(builtin_dir) = wallpaper::resolve_builtin_wallpapers_dir(&app) {
+        allowed_dirs.push(builtin_dir);
+    }
+    let validated = wallpaper::validate_allowed_wallpaper_path(Path::new(&path), &allowed_dirs)?;
     win_desktop::set_system_wallpaper(&validated)
 }
 

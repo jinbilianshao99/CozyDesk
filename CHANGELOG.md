@@ -2,6 +2,25 @@
 
 All notable changes to **CozyDesk（暖系手账桌面）** will be documented in this file.
 
+## [0.5.0] - 2026-12-24
+
+接入根目录 `data/` 内置静态与动态壁纸库，完善淡入淡出过渡、全屏自动休眠与持久化恢复。
+
+### Added
+- **内置壁纸自动扫描与打包资源**：
+  - 配置 `tauri.conf.json` 的 `bundle.resources`（`{ "../data/*": "data/" }`）与 `app.security.assetProtocol.scope`（覆盖 `$APPDATA/CozyDesk/wallpapers/**`、`$RESOURCE/data/**`、`$RESOURCE/_up_/data/**`）。
+  - 新增 Rust 命令 `list_builtin_wallpapers`，开发模式读取项目根目录 `data/`、生产模式读取资源目录 `data/`，启动时动态授权 asset protocol scope，自动按后缀分类 `.png/.jpg/.jpeg/.webp`（`static`）与 `.mp4/.webm`（`video`）。
+  - 内置 `data/` 收录 4 组配对静态/动态壁纸：`凯蒂猫草莓茶`、`凯蒂猫窗边坐垫`、`少女窗边看书`、`少女窗边日落`。
+- **统一壁纸渲染层升级（`WallpaperLayer`）**：
+  - 静态壁纸与动态循环视频统一经 `convertFileSrc` 渲染（`object-cover w-full h-full pointer-events-none`）。
+  - 切换壁纸时使用 Framer Motion `AnimatePresence` 实现 0.45s 柔和淡入淡出过渡。
+  - 新增「全屏应用自动休眠」开关（`pauseOnFullscreen`，默认开启），检测到全屏游戏/视频或页面隐藏时自动暂停动态视频与粒子层，退出后自动恢复。
+- **「内置壁纸库」设置面板 UI**：
+  - 支持按 `全部 / 静态 / 动态` 筛选与手动重新扫描 `data/`。
+  - 网格缩略图预览，同名静态图自动作为动态视频封面，右上角蜜桃粉 `LIVE` 标签，鼠标悬停即时预览播放。
+  - 选中壁纸路径与类型写入 `store.json` 并兼容 v0.4.0 数据结构；重启后自动恢复上次选中的内置壁纸并校对路径；「同步系统壁纸」同时支持内置与自定义静态图。
+- **手动触发的 Windows 发布工作流**：新增 `.github/workflows/release-windows.yml`（仅 `workflow_dispatch`），构建 NSIS（`.exe`）与 WiX（`.msi`）安装包并发布 GitHub Release。
+
 ## [0.4.0] - 2026-12-23
 
 CozyDesk 首个正式发布版本（完成 Phase 1–4 全部目标）。

@@ -1,4 +1,4 @@
-# CozyDesk（暖系手账桌面） v0.4.0
+# CozyDesk（暖系手账桌面） v0.5.0
 
 常驻 Windows 桌面底层的“奶油粉棕手绘手账风”桌面效率与动态壁纸应用（基于 Tauri v2 + Rust Win32 API + React 18）。
 
@@ -19,8 +19,8 @@
 
 ### 桌面系统与外观
 - **Win32 桌面置底**：`WS_EX_TOOLWINDOW` 隐藏任务栏与 `Alt+Tab`，绑定桌面壳层 owner 并在 `Win + D` 时保持可见且可交互。
-- **壁纸接管**：3 套预设暖系主题（暖冬奶油粉 / 春日樱花米 / 晚安拿铁星夜）、原生透明模式、本地 PNG/JPG/WebP 图片或 MP4/WebM 静音循环视频导入，以及可选 `SystemParametersInfoW` 同步替换系统静态壁纸。
-- **轻量氛围粒子**：30fps 节流 Canvas 飘雪/星尘/花瓣与暖光呼吸光晕，检测到全屏游戏/视频时自动暂停。
+- **壁纸接管与内置壁纸库**：3 套预设暖系主题（暖冬奶油粉 / 春日樱花米 / 晚安拿铁星夜）、原生透明模式、自动扫描根目录 `data/` 的静态/动态壁纸库（含 4 组配对素材，支持全部/静态/动态筛选、悬停预览播放、重新扫描与持久化恢复）、本地 PNG/JPG/WebP 图片或 MP4/WebM 静音循环视频导入、柔和淡入淡出过渡，以及可选 `SystemParametersInfoW` 同步替换系统静态壁纸。
+- **轻量氛围粒子与全屏自动休眠**：低耗 Canvas 飘雪/星尘/花瓣与暖光呼吸光晕；开启「全屏应用自动休眠」后，检测到全屏游戏/视频时自动暂停动态视频壁纸与粒子动效，退出全屏自动恢复。
 - **每日治愈语录**：左上角安全区无框手写风贴片，每日轮换，双击可编辑或隐藏。
 - **自由拖拽排版**：`react-rnd` 16px 网格吸附拖拽/缩放、单卡片透明度（35%–100%）与显隐控制，全部状态原子持久化至 `%APPDATA%\CozyDesk\store.json`。
 - **开机自启与数据备份**：集成 `tauri-plugin-autostart` 开机自动启动开关、一键导出/导入 JSON 备份恢复。
@@ -41,8 +41,8 @@ npm run tauri build
 ```
 
 打包产物位于：
-- NSIS 安装包：`src-tauri/target/release/bundle/nsis/CozyDesk_0.4.0_x64-setup.exe`
-- MSI 安装包：`src-tauri/target/release/bundle/msi/CozyDesk_0.4.0_x64_zh-CN.msi`
+- NSIS 安装包：`src-tauri/target/release/bundle/nsis/CozyDesk_0.5.0_x64-setup.exe`
+- MSI 安装包：`src-tauri/target/release/bundle/msi/CozyDesk_0.5.0_x64_zh-CN.msi`
 - 绿色免安装主程序：`src-tauri/target/release/cozydesk.exe`
 
 **打包注意事项**：

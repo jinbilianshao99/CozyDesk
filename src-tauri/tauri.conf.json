@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CozyDesk",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "identifier": "com.cozydesk.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -30,13 +30,20 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/CozyDesk/wallpapers/**"]
+        "scope": [
+          "$APPDATA/CozyDesk/wallpapers/**",
+          "$RESOURCE/data/**",
+          "$RESOURCE/_up_/data/**"
+        ]
       }
     }
   },
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "resources": {
+      "../data/*": "data/"
+    },
     "category": "Productivity",
     "shortDescription": "CozyDesk 暖系手账桌面",
     "longDescription": "常驻 Windows 桌面底层的奶油粉棕手绘手账风效率与动态壁纸应用。",

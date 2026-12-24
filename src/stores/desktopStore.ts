@@ -3,6 +3,7 @@ import {
   fetchDesktopState,
   fetchFullscreenState,
   isTauriRuntime,
+  listBuiltinWallpapers,
   reapplyNativeDesktopBottom,
   setNativeClickThrough,
   setNativeLayoutLocked,
@@ -10,18 +11,23 @@ import {
   subscribeDesktopState,
   subscribeFullscreenState,
   subscribeOpenSettings,
+  type BuiltinWallpaper,
   type DesktopModeState,
 } from "../lib/desktopBridge";
+import { useJournalStore } from "./journalStore";
 
 interface DesktopStore extends DesktopModeState {
   isTauri: boolean;
   isSyncing: boolean;
   isFullscreenPaused: boolean;
   settingsOpen: boolean;
+  builtinWallpapers: BuiltinWallpaper[];
+  builtinWallpapersLoading: boolean;
   errorMessage: string | null;
   interactionCount: number;
   lastActionText: string;
   initSync: () => Promise<() => void>;
+  refreshBuiltinWallpapers: () => Promise<BuiltinWallpaper[]>;
   toggleClickThrough: (enabled: boolean) => Promise<void>;
   toggleLayoutLocked: (locked: boolean) => Promise<void>;
   toggleParticlesEnabled: (enabled: boolean) => Promise<void>;
@@ -49,6 +55,8 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   isSyncing: false,
   isFullscreenPaused: false,
   settingsOpen: false,
+  builtinWallpapers: [],
+  builtinWallpapersLoading: false,
   errorMessage: null,
   interactionCount: 0,
   lastActionText: "已就绪",
@@ -102,6 +110,59 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       unlistenFullscreen();
       unlistenSettings();
     };
+  },
+
+  refreshBuiltinWallpapers: async () => {
+    set({ builtinWallpapersLoading: true });
+    try {
+      const list = await listBuiltinWallpapers();
+      set({ builtinWallpapers: list });
+
+      if (isTauriRuntime()) {
+        const journal = useJournalStore.getState();
+        const wp = journal.wallpaper;
+        if (wp.mode === "builtin") {
+          const matched = list.find(
+            (item) =>
+              (wp.builtinId && item.id === wp.builtinId) ||
+              (wp.builtinPath && item.path === wp.builtinPath),
+          );
+          if (matched) {
+            if (
+              wp.builtinId !== matched.id ||
+              wp.builtinPath !== matched.path ||
+              wp.builtinName !== matched.name ||
+              wp.builtinType !== matched.type ||
+              wp.builtinCanSyncSystem !== matched.canSyncSystem
+            ) {
+              journal.updateWallpaper({
+                builtinId: matched.id,
+                builtinPath: matched.path,
+                builtinName: matched.name,
+                builtinType: matched.type,
+                builtinCanSyncSystem: matched.canSyncSystem,
+              });
+            }
+          } else {
+            journal.updateWallpaper({
+              mode: "preset",
+              builtinId: null,
+              builtinPath: null,
+              builtinName: null,
+              builtinType: null,
+              builtinCanSyncSystem: false,
+            });
+          }
+        }
+      }
+
+      return list;
+    } catch (error) {
+      set({ errorMessage: `扫描内置壁纸失败：${String(error)}` });
+      return [];
+    } finally {
+      set({ builtinWallpapersLoading: false });
+    }
   },
 
   toggleClickThrough: async (enabled: boolean) => {

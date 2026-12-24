@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { toAssetUrl } from "../lib/desktopBridge";
 import { useDesktopStore } from "../stores/desktopStore";
 import {
@@ -154,27 +155,93 @@ function PresetIllustration({ presetId }: { presetId: WallpaperPresetId }) {
   );
 }
 
-export const WallpaperLayer = memo(function WallpaperLayer() {
-  const wallpaper = useJournalStore((state) => state.wallpaper);
-  const isFullscreenPaused = useDesktopStore(
-    (state) => state.isFullscreenPaused,
-  );
+function WallpaperVideo({ src, paused }: { src: string; paused: boolean }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    if (isFullscreenPaused) {
-      el.pause();
-    } else {
-      void el.play().catch(() => {
-        // Ignore autoplay rejection if media is still buffering.
-      });
-    }
-  }, [isFullscreenPaused, wallpaper.customPath, wallpaper.mode]);
 
-  if (wallpaper.mode === "transparent") {
-    return null;
+    const syncPlayback = () => {
+      if (paused || document.hidden) {
+        el.pause();
+      } else {
+        void el.play().catch(() => {
+          // Ignore autoplay rejection if media is still buffering.
+        });
+      }
+    };
+
+    syncPlayback();
+    document.addEventListener("visibilitychange", syncPlayback);
+    return () => {
+      document.removeEventListener("visibilitychange", syncPlayback);
+    };
+  }, [paused, src]);
+
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      autoPlay={!paused}
+      loop
+      muted
+      playsInline
+      preload="auto"
+      className="object-cover w-full h-full pointer-events-none select-none"
+    />
+  );
+}
+
+export const WallpaperLayer = memo(function WallpaperLayer() {
+  const wallpaper = useJournalStore((state) => state.wallpaper);
+  const isFullscreenPaused = useDesktopStore(
+    (state) => state.isFullscreenPaused,
+  );
+  const shouldPauseVideo = wallpaper.pauseOnFullscreen && isFullscreenPaused;
+
+  let layerKey = "transparent";
+  let layerContent: JSX.Element | null = null;
+
+  if (wallpaper.mode === "preset") {
+    layerKey = `preset:${wallpaper.presetId}`;
+    layerContent = <PresetIllustration presetId={wallpaper.presetId} />;
+  } else if (
+    wallpaper.mode === "builtin" &&
+    wallpaper.builtinPath &&
+    wallpaper.builtinType
+  ) {
+    const src = toAssetUrl(wallpaper.builtinPath);
+    layerKey = `builtin:${wallpaper.builtinType}:${wallpaper.builtinId ?? wallpaper.builtinPath}`;
+    layerContent =
+      wallpaper.builtinType === "video" ? (
+        <WallpaperVideo src={src} paused={shouldPauseVideo} />
+      ) : (
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          className="object-cover w-full h-full pointer-events-none select-none"
+        />
+      );
+  } else if (
+    wallpaper.mode === "custom" &&
+    wallpaper.customPath &&
+    wallpaper.customKind
+  ) {
+    const src = toAssetUrl(wallpaper.customPath);
+    layerKey = `custom:${wallpaper.customKind}:${wallpaper.customPath}`;
+    layerContent =
+      wallpaper.customKind === "video" ? (
+        <WallpaperVideo src={src} paused={shouldPauseVideo} />
+      ) : (
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          className="object-cover w-full h-full pointer-events-none select-none"
+        />
+      );
   }
 
   return (
@@ -182,38 +249,25 @@ export const WallpaperLayer = memo(function WallpaperLayer() {
       className="fixed inset-0 z-0 pointer-events-none select-none overflow-hidden"
       aria-hidden="true"
     >
-      {wallpaper.mode === "preset" && (
-        <PresetIllustration presetId={wallpaper.presetId} />
-      )}
-
-      {wallpaper.mode === "custom" &&
-        wallpaper.customPath &&
-        wallpaper.customKind === "image" && (
-          <img
-            src={toAssetUrl(wallpaper.customPath)}
-            alt=""
-            className="w-full h-full object-cover"
-          />
+      <AnimatePresence mode="sync" initial={false}>
+        {layerContent && (
+          <motion.div
+            key={layerKey}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.45, ease: "easeInOut" }}
+            className="absolute inset-0 w-full h-full"
+          >
+            {layerContent}
+          </motion.div>
         )}
-
-      {wallpaper.mode === "custom" &&
-        wallpaper.customPath &&
-        wallpaper.customKind === "video" && (
-          <video
-            ref={videoRef}
-            src={toAssetUrl(wallpaper.customPath)}
-            autoPlay
-            loop
-            muted
-            playsInline
-            className="w-full h-full object-cover"
-          />
-        )}
+      </AnimatePresence>
 
       {/* Optional soft warm cream veil to boost text/card legibility */}
-      {wallpaper.dimOverlay > 0 && (
+      {wallpaper.mode !== "transparent" && wallpaper.dimOverlay > 0 && (
         <div
-          className="absolute inset-0"
+          className="absolute inset-0 pointer-events-none transition-opacity duration-300"
           style={{
             backgroundColor: `rgba(253, 246, 233, ${wallpaper.dimOverlay})`,
           }}

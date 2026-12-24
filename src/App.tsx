@@ -10,6 +10,9 @@ import { useJournalStore } from "./stores/journalStore";
 
 export default function App() {
   const initSync = useDesktopStore((state) => state.initSync);
+  const refreshBuiltinWallpapers = useDesktopStore(
+    (state) => state.refreshBuiltinWallpapers,
+  );
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const hydrate = useJournalStore((state) => state.hydrate);
   const flushSave = useJournalStore((state) => state.flushSave);
@@ -28,7 +31,11 @@ export default function App() {
       }
     });
 
-    void hydrate();
+    void hydrate().then(() => {
+      if (!disposed) {
+        void refreshBuiltinWallpapers();
+      }
+    });
 
     const handleBeforeUnload = () => {
       void flushSave();
@@ -41,7 +48,7 @@ export default function App() {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       void flushSave();
     };
-  }, [initSync, hydrate, flushSave]);
+  }, [initSync, refreshBuiltinWallpapers, hydrate, flushSave]);
 
   // Flush layout coordinates immediately whenever user switches back to locked mode.
   useEffect(() => {

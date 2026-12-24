@@ -1,13 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
   Download,
+  Film,
   ImagePlus,
   LayoutGrid,
   MonitorCheck,
   Palette,
   Power,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Upload,
@@ -20,6 +22,8 @@ import {
   pickAndImportWallpaper,
   setNativeAutostartEnabled,
   syncNativeSystemWallpaper,
+  toAssetUrl,
+  type BuiltinWallpaper,
 } from "../lib/desktopBridge";
 import { useDesktopStore } from "../stores/desktopStore";
 import {
@@ -64,12 +68,129 @@ const PARTICLE_LIST: ReadonlyArray<{ id: ParticleStyle; label: string }> = [
   { id: "petals", label: "樱花花瓣" },
 ];
 
+type BuiltinFilter = "all" | "static" | "video";
+
+const BUILTIN_FILTER_TABS: ReadonlyArray<{ id: BuiltinFilter; label: string }> =
+  [
+    { id: "all", label: "全部" },
+    { id: "static", label: "静态" },
+    { id: "video", label: "动态" },
+  ];
+
+function BuiltinWallpaperCard({
+  item,
+  selected,
+  posterUrl,
+  onSelect,
+}: {
+  item: BuiltinWallpaper;
+  selected: boolean;
+  posterUrl?: string;
+  onSelect: (item: BuiltinWallpaper) => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const src = useMemo(() => toAssetUrl(item.path), [item.path]);
+
+  const handleMouseEnter = () => {
+    if (item.type !== "video") return;
+    const el = videoRef.current;
+    if (!el) return;
+    void el.play().catch(() => {
+      // Ignore preview autoplay rejections.
+    });
+  };
+
+  const handleMouseLeave = () => {
+    if (item.type !== "video") return;
+    const el = videoRef.current;
+    if (!el) return;
+    el.pause();
+    try {
+      el.currentTime = 0;
+    } catch {
+      // Ignore reset errors before metadata is loaded.
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(item)}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className={`group relative rounded-xl overflow-hidden border text-left transition-all bg-cozy-beige/50 ${
+        selected
+          ? "border-cozy-peach ring-2 ring-cozy-peach/45 shadow-journal-sm"
+          : "border-cozy-border hover:border-cozy-peach/70"
+      }`}
+    >
+      <div className="relative aspect-video w-full overflow-hidden bg-cozy-beige">
+        {item.type === "video" ? (
+          <video
+            ref={videoRef}
+            src={src}
+            poster={posterUrl}
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            className="w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <img
+            src={src}
+            alt={item.name}
+            loading="lazy"
+            draggable={false}
+            className="w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-[1.04]"
+          />
+        )}
+
+        {/* Top-right LIVE badge for dynamic wallpapers */}
+        {item.type === "video" && (
+          <span className="pointer-events-none absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-cozy-peach/95 text-cozy-paper text-[9px] font-bold tracking-wide shadow-journal-sm">
+            <Film className="w-2.5 h-2.5" strokeWidth={2.4} />
+            LIVE
+          </span>
+        )}
+
+        {/* Selected indicator */}
+        {selected && (
+          <span className="pointer-events-none absolute top-1.5 left-1.5 w-4 h-4 rounded-full bg-cozy-peach text-cozy-paper flex items-center justify-center shadow-journal-sm">
+            <Check className="w-2.5 h-2.5" strokeWidth={3} />
+          </span>
+        )}
+
+        {/* Bottom warm cocoa gradient caption */}
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 px-2 pt-4 pb-1 flex items-center justify-between gap-1"
+          style={{
+            background:
+              "linear-gradient(to top, rgba(92, 70, 56, 0.72) 0%, rgba(92, 70, 56, 0.25) 60%, rgba(92, 70, 56, 0) 100%)",
+          }}
+        >
+          <span className="text-[10px] font-medium text-cozy-paper truncate">
+            {item.name}
+          </span>
+        </div>
+      </div>
+    </button>
+  );
+}
+
 export function SettingsModal() {
   const settingsOpen = useDesktopStore((state) => state.settingsOpen);
   const setSettingsOpen = useDesktopStore((state) => state.setSettingsOpen);
   const particlesEnabled = useDesktopStore((state) => state.particlesEnabled);
   const isFullscreenPaused = useDesktopStore(
     (state) => state.isFullscreenPaused,
+  );
+  const builtinWallpapers = useDesktopStore((state) => state.builtinWallpapers);
+  const builtinWallpapersLoading = useDesktopStore(
+    (state) => state.builtinWallpapersLoading,
+  );
+  const refreshBuiltinWallpapers = useDesktopStore(
+    (state) => state.refreshBuiltinWallpapers,
   );
   const toggleParticlesEnabled = useDesktopStore(
     (state) => state.toggleParticlesEnabled,
@@ -94,6 +215,7 @@ export function SettingsModal() {
 
   const [busy, setBusy] = useState(false);
   const [autostart, setAutostart] = useState(false);
+  const [builtinFilter, setBuiltinFilter] = useState<BuiltinFilter>("all");
   const [feedback, setFeedback] = useState<{
     kind: "ok" | "err";
     text: string;
@@ -110,10 +232,39 @@ export function SettingsModal() {
       void fetchAutostartEnabled()
         .then(setAutostart)
         .catch(() => {});
+      void refreshBuiltinWallpapers();
     }
 
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [settingsOpen, setSettingsOpen, isTauri]);
+  }, [settingsOpen, setSettingsOpen, isTauri, refreshBuiltinWallpapers]);
+
+  const staticPosterMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of builtinWallpapers) {
+      if (item.type === "static" && !map.has(item.name)) {
+        map.set(item.name, toAssetUrl(item.path));
+      }
+    }
+    return map;
+  }, [builtinWallpapers]);
+
+  const filteredBuiltinWallpapers = useMemo(() => {
+    if (builtinFilter === "all") return builtinWallpapers;
+    return builtinWallpapers.filter((item) => item.type === builtinFilter);
+  }, [builtinWallpapers, builtinFilter]);
+
+  const activeSyncPath =
+    wallpaper.mode === "builtin"
+      ? wallpaper.builtinCanSyncSystem
+        ? wallpaper.builtinPath
+        : null
+      : wallpaper.mode === "custom"
+        ? wallpaper.customCanSyncSystem
+          ? wallpaper.customPath
+          : null
+        : wallpaper.customCanSyncSystem
+          ? wallpaper.customPath
+          : null;
 
   const effectiveLayouts =
     layouts ??
@@ -155,12 +306,48 @@ export function SettingsModal() {
     }
   };
 
+  const handleSelectBuiltin = async (item: BuiltinWallpaper) => {
+    setFeedback(null);
+    updateWallpaper({
+      mode: "builtin",
+      builtinId: item.id,
+      builtinPath: item.path,
+      builtinName: item.name,
+      builtinType: item.type,
+      builtinCanSyncSystem: item.canSyncSystem,
+    });
+    if (
+      item.type === "static" &&
+      item.canSyncSystem &&
+      wallpaper.syncSystemWallpaper
+    ) {
+      try {
+        await syncNativeSystemWallpaper(item.path);
+        setFeedback({
+          kind: "ok",
+          text: `已切换内置壁纸「${item.name}」并同步系统壁纸`,
+        });
+      } catch (error) {
+        setFeedback({
+          kind: "err",
+          text: `已切换内置壁纸，但同步系统壁纸失败：${String(error)}`,
+        });
+      }
+    } else {
+      setFeedback({
+        kind: "ok",
+        text: `已切换内置${item.type === "video" ? "动态" : "静态"}壁纸「${item.name}」`,
+      });
+    }
+    recordInteraction(`设置：切换内置壁纸「${item.name}」`);
+  };
+
   const handleSyncSystemNow = async () => {
-    if (!wallpaper.customPath || !wallpaper.customCanSyncSystem) return;
+    if (!activeSyncPath) return;
     setBusy(true);
     setFeedback(null);
     try {
-      await syncNativeSystemWallpaper(wallpaper.customPath);
+      await syncNativeSystemWallpaper(activeSyncPath);
       setFeedback({
         kind: "ok",
         text: "已通过 SystemParametersInfoW 同步 Windows 系统壁纸",
@@ -242,7 +429,7 @@ export function SettingsModal() {
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 320, damping: 26 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[560px] max-h-[88vh] overflow-y-auto rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-border shadow-journal p-5 flex flex-col gap-4"
+            className="w-full max-w-[640px] max-h-[88vh] overflow-y-auto rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-border shadow-journal p-5 flex flex-col gap-4"
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-cozy-border/80 pb-3">
@@ -292,6 +479,7 @@ export function SettingsModal() {
                   {(
                     [
                       { id: "preset", label: "预设主题" },
+                      { id: "builtin", label: "内置壁纸" },
                       { id: "custom", label: "自定义媒体" },
                       { id: "transparent", label: "原生透明" },
                     ] as const
@@ -302,6 +490,14 @@ export function SettingsModal() {
                       onClick={() => {
                         if (m.id === "custom" && !wallpaper.customPath) {
                           void handleImportMedia();
+                          return;
+                        }
+                        if (m.id === "builtin" && !wallpaper.builtinPath) {
+                          if (builtinWallpapers.length > 0) {
+                            void handleSelectBuiltin(builtinWallpapers[0]);
+                          } else {
+                            void refreshBuiltinWallpapers();
+                          }
                           return;
                         }
                         updateWallpaper({ mode: m.id });
@@ -357,6 +553,91 @@ export function SettingsModal() {
                 })}
               </div>
 
+              {/* Built-in Wallpaper Library (auto-scanned from data/) */}
+              <div className="rounded-xl bg-cozy-beige/45 border border-cozy-border p-3 flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-cozy-cocoa">
+                      内置壁纸库
+                    </span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-cozy-paper border border-cozy-border text-cozy-latte font-display">
+                      {builtinWallpapers.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={builtinWallpapersLoading || !isTauri}
+                      onClick={() => void refreshBuiltinWallpapers()}
+                      title="重新扫描 data/ 目录"
+                      aria-label="重新扫描内置壁纸目录"
+                      className="w-6 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/55 border border-cozy-border flex items-center justify-center text-cozy-latte hover:text-cozy-cocoa disabled:opacity-50 transition-colors"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${builtinWallpapersLoading ? "animate-spin" : ""}`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center rounded-lg bg-cozy-paper p-0.5 border border-cozy-border text-[10px]">
+                    {BUILTIN_FILTER_TABS.map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setBuiltinFilter(tab.id)}
+                        className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                          builtinFilter === tab.id
+                            ? "bg-cozy-peach text-cozy-paper shadow-sm"
+                            : "text-cozy-latte hover:text-cozy-cocoa"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredBuiltinWallpapers.length > 0 ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[250px] overflow-y-auto pr-1">
+                    {filteredBuiltinWallpapers.map((item) => {
+                      const isSelected =
+                        wallpaper.mode === "builtin" &&
+                        (wallpaper.builtinId === item.id ||
+                          wallpaper.builtinPath === item.path);
+                      return (
+                        <BuiltinWallpaperCard
+                          key={item.id}
+                          item={item}
+                          selected={isSelected}
+                          posterUrl={
+                            item.type === "video"
+                              ? staticPosterMap.get(item.name)
+                              : undefined
+                          }
+                          onSelect={(picked) => void handleSelectBuiltin(picked)}
+                        />
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-cozy-border bg-cozy-paper/60 px-3 py-5 text-center text-[11px] text-cozy-latte">
+                    {!isTauri
+                      ? "请在桌面客户端中浏览 data/ 内置壁纸库"
+                      : builtinWallpapersLoading
+                        ? "正在扫描 data/ 目录下的壁纸素材..."
+                        : builtinWallpapers.length === 0
+                          ? "data/ 目录中暂未发现支持的壁纸文件（支持 PNG/JPG/JPEG/WebP/MP4/WebM）"
+                          : "当前筛选下暂无壁纸，试试切换到「全部」"}
+                  </div>
+                )}
+
+                <p className="text-[10px] text-cozy-latte">
+                  鼠标悬停在动态壁纸卡片上可预览播放，往根目录{" "}
+                  <code className="px-1 py-0.5 rounded bg-cozy-paper border border-cozy-border/70 text-cozy-cocoa">
+                    data/
+                  </code>{" "}
+                  增删素材后点击刷新即可自动识别。
+                </p>
+              </div>
+
               <div className="rounded-xl bg-cozy-beige/50 border border-cozy-border p-3 flex flex-col gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[11px] text-cozy-cocoa min-w-0">
@@ -390,17 +671,12 @@ export function SettingsModal() {
                       }
                       className="accent-[#E8989A]"
                     />
-                    导入静态图时自动同步 Windows 系统壁纸
+                    应用静态图时同步 Windows 系统壁纸
                   </label>
 
                   <button
                     type="button"
-                    disabled={
-                      busy ||
-                      !isTauri ||
-                      !wallpaper.customPath ||
-                      !wallpaper.customCanSyncSystem
-                    }
+                    disabled={busy || !isTauri || !activeSyncPath}
                     onClick={() => void handleSyncSystemNow()}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/50 border border-cozy-border text-[11px] text-cozy-cocoa disabled:bg-cozy-beige disabled:text-cozy-latte"
                   >
@@ -408,6 +684,20 @@ export function SettingsModal() {
                     同步系统壁纸
                   </button>
                 </div>
+
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-cozy-cocoa cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={wallpaper.pauseOnFullscreen}
+                    onChange={(e) =>
+                      updateWallpaper({
+                        pauseOnFullscreen: e.target.checked,
+                      })
+                    }
+                    className="accent-[#E8989A]"
+                  />
+                  全屏应用自动休眠（检测到全屏游戏/视频时自动暂停动态壁纸与粒子）
+                </label>
 
                 <label className="flex items-center justify-between gap-3 text-[11px] text-cozy-latte pt-0.5">
                   <span>壁纸柔光遮罩</span>
@@ -441,8 +731,8 @@ export function SettingsModal() {
                   轻量氛围粒子层
                 </h3>
                 <span className="text-[10px] text-cozy-latte">
-                  {isFullscreenPaused
-                    ? "全屏应用运行中 · 已自动暂停"
+                  {wallpaper.pauseOnFullscreen && isFullscreenPaused
+                    ? "全屏应用运行中 · 已自动休眠"
                     : particlesEnabled
                       ? "30fps 低耗运行中"
                       : "已关闭（0% 动画消耗）"}
