@@ -1,0 +1,51 @@
+name: Release Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri installers
+        run: npm run tauri build
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CozyDesk-windows-installers
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          gh release create "v${VERSION}" \
+            "src-tauri/target/release/bundle/nsis/CozyDesk_${VERSION}_x64-setup.exe" \
+            "src-tauri/target/release/bundle/msi/CozyDesk_${VERSION}_x64_zh-CN.msi" \
+            --target "${{ github.sha }}" \
+            --title "CozyDesk v${VERSION} — 内置壁纸库与全屏自动休眠" \
+            --notes "接入根目录 data/ 的 4 组静态/动态配对壁纸库，新增壁纸淡入淡出过渡、全屏应用自动休眠与内置壁纸库设置面板。完整变更见 CHANGELOG.md。"
