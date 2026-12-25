@@ -106,6 +106,7 @@ export interface JournalStoreData {
   quote: QuoteSettings;
   pomodoro: PomodoroSettings;
   countdowns: CountdownItem[];
+  onboardingCompleted: boolean;
 }
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";
@@ -395,6 +396,7 @@ export function createDefaultData(): JournalStoreData {
       completedSessions: 0,
     },
     countdowns: createDefaultCountdowns(),
+    onboardingCompleted: false,
   };
 }
 
@@ -591,6 +593,10 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
     quote: normalizeQuote(obj.quote),
     pomodoro: normalizePomodoro(obj.pomodoro),
     countdowns: normalizeCountdowns(obj.countdowns),
+    onboardingCompleted:
+      typeof obj.onboardingCompleted === "boolean"
+        ? obj.onboardingCompleted
+        : true,
   };
 }
 
@@ -649,6 +655,8 @@ interface JournalStore extends JournalStoreData {
 
   addCountdown: (title: string, targetDate: string, color: PlanDotColor) => void;
   deleteCountdown: (id: string) => void;
+
+  setOnboardingCompleted: (completed: boolean) => void;
 }
 
 function pickData(state: JournalStore): JournalStoreData {
@@ -664,6 +672,7 @@ function pickData(state: JournalStore): JournalStoreData {
     quote: state.quote,
     pomodoro: state.pomodoro,
     countdowns: state.countdowns,
+    onboardingCompleted: state.onboardingCompleted,
   };
 }
 
@@ -1102,6 +1111,12 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       set((state) => ({
         countdowns: state.countdowns.filter((item) => item.id !== id),
       }));
+      scheduleSave();
+    },
+
+    setOnboardingCompleted: (completed) => {
+      if (get().onboardingCompleted === completed) return;
+      set({ onboardingCompleted: completed });
       scheduleSave();
     },
   };

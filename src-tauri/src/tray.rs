@@ -4,8 +4,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::error::DesktopError;
 use crate::state::{
-    AppState, DesktopModeState, EVENT_OPEN_SETTINGS, WALLPAPER_WINDOW_LABEL, apply_click_through,
-    apply_layout_locked, apply_particles_enabled, reapply_desktop_layers,
+    AppState, DesktopModeState, EVENT_OPEN_GUIDE, EVENT_OPEN_SETTINGS, WALLPAPER_WINDOW_LABEL,
+    apply_click_through, apply_layout_locked, apply_particles_enabled, reapply_desktop_layers,
 };
 use crate::win_desktop;
 
@@ -13,6 +13,7 @@ const MENU_ID_TOGGLE_LOCK: &str = "toggle_lock";
 const MENU_ID_TOGGLE_CLICK_THROUGH: &str = "toggle_click_through";
 const MENU_ID_TOGGLE_PARTICLES: &str = "toggle_particles";
 const MENU_ID_OPEN_SETTINGS: &str = "open_settings";
+const MENU_ID_OPEN_GUIDE: &str = "open_guide";
 const MENU_ID_REAPPLY_BOTTOM: &str = "reapply_bottom";
 const MENU_ID_QUIT: &str = "quit";
 
@@ -117,6 +118,13 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
         true,
         None::<&str>,
     )?;
+    let open_guide = MenuItem::with_id(
+        app,
+        MENU_ID_OPEN_GUIDE,
+        "使用教程与功能介绍",
+        true,
+        None::<&str>,
+    )?;
     let reapply_bottom = MenuItem::with_id(
         app,
         MENU_ID_REAPPLY_BOTTOM,
@@ -135,6 +143,7 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
             &toggle_particles,
             &sep_mid,
             &open_settings,
+            &open_guide,
             &reapply_bottom,
             &sep_end,
             &quit,
@@ -202,8 +211,29 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
             }
         }
         MENU_ID_OPEN_SETTINGS => {
+            if app
+                .state::<AppState>()
+                .snapshot()
+                .map(|s| s.click_through)
+                .unwrap_or(false)
+            {
+                let _ = apply_click_through(app, false);
+            }
             if let Err(err) = app.emit(EVENT_OPEN_SETTINGS, ()) {
                 tracing::warn!(%err, "failed to emit open-settings event");
+            }
+        }
+        MENU_ID_OPEN_GUIDE => {
+            if app
+                .state::<AppState>()
+                .snapshot()
+                .map(|s| s.click_through)
+                .unwrap_or(false)
+            {
+                let _ = apply_click_through(app, false);
+            }
+            if let Err(err) = app.emit(EVENT_OPEN_GUIDE, ()) {
+                tracing::warn!(%err, "failed to emit open-guide event");
             }
         }
         MENU_ID_REAPPLY_BOTTOM => {

@@ -19,6 +19,9 @@ pub const EVENT_FULLSCREEN_STATE_CHANGED: &str = "fullscreen-state-changed";
 /// Event emitted when the user opens settings from the system tray.
 pub const EVENT_OPEN_SETTINGS: &str = "open-settings-panel";
 
+/// Event emitted when the user opens the onboarding guide from the system tray.
+pub const EVENT_OPEN_GUIDE: &str = "open-guide-panel";
+
 /// Event emitted to the dedicated `wallpaper` window when wallpaper settings change.
 pub const EVENT_WALLPAPER_CHANGED: &str = "wallpaper-changed";
 

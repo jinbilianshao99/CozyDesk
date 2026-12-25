@@ -10,6 +10,7 @@ import {
   setNativeParticlesEnabled,
   subscribeDesktopState,
   subscribeFullscreenState,
+  subscribeOpenGuide,
   subscribeOpenSettings,
   type BuiltinWallpaper,
   type DesktopModeState,
@@ -21,6 +22,7 @@ interface DesktopStore extends DesktopModeState {
   isSyncing: boolean;
   isFullscreenPaused: boolean;
   settingsOpen: boolean;
+  guideOpen: boolean;
   builtinWallpapers: BuiltinWallpaper[];
   builtinWallpapersLoading: boolean;
   errorMessage: string | null;
@@ -32,6 +34,7 @@ interface DesktopStore extends DesktopModeState {
   toggleLayoutLocked: (locked: boolean) => Promise<void>;
   toggleParticlesEnabled: (enabled: boolean) => Promise<void>;
   setSettingsOpen: (open: boolean) => void;
+  setGuideOpen: (open: boolean) => void;
   reapplyDesktopBottom: () => Promise<void>;
   recordInteraction: (label: string) => void;
   clearError: () => void;
@@ -56,6 +59,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   isSyncing: false,
   isFullscreenPaused: false,
   settingsOpen: false,
+  guideOpen: false,
   builtinWallpapers: [],
   builtinWallpapersLoading: false,
   errorMessage: null,
@@ -84,7 +88,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       set({ isSyncing: false });
     }
 
-    const [unlistenMode, unlistenFullscreen, unlistenSettings] =
+    const [unlistenMode, unlistenFullscreen, unlistenSettings, unlistenGuide] =
       await Promise.all([
         subscribeDesktopState((next) => {
           set({
@@ -104,7 +108,10 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
           });
         }),
         subscribeOpenSettings(() => {
-          set({ settingsOpen: true });
+          set({ settingsOpen: true, guideOpen: false });
+        }),
+        subscribeOpenGuide(() => {
+          set({ guideOpen: true, settingsOpen: false });
         }),
       ]);
 
@@ -112,6 +119,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       unlistenMode();
       unlistenFullscreen();
       unlistenSettings();
+      unlistenGuide();
     };
   },
 
@@ -254,7 +262,17 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     }
   },
 
-  setSettingsOpen: (open: boolean) => set({ settingsOpen: open }),
+  setSettingsOpen: (open: boolean) =>
+    set((state) => ({
+      settingsOpen: open,
+      guideOpen: open ? false : state.guideOpen,
+    })),
+
+  setGuideOpen: (open: boolean) =>
+    set((state) => ({
+      guideOpen: open,
+      settingsOpen: open ? false : state.settingsOpen,
+    })),
 
   reapplyDesktopBottom: async () => {
     set({ isSyncing: true, errorMessage: null });

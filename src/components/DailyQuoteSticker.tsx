@@ -74,6 +74,7 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
   return (
     <div
       data-cozy-interactive="true"
+      data-cozy-guide-target="quote"
       className="fixed left-[216px] top-5 z-10 max-w-[280px] select-none"
       aria-label="每日治愈语录贴片"
     >

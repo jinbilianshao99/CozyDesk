@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  BookOpen,
   Check,
   Download,
   Film,
@@ -210,6 +211,7 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
   const toggleParticlesEnabled = useDesktopStore(
     (state) => state.toggleParticlesEnabled,
   );
+  const setGuideOpen = useDesktopStore((state) => state.setGuideOpen);
   const isTauri = useDesktopStore((state) => state.isTauri);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
 
@@ -904,7 +906,15 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                   {autostart ? "开机自动启动：已开启" : "开机自动启动：已关闭"}
                 </button>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setGuideOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cozy-paper hover:bg-cozy-sky/12 border border-cozy-border text-[11px] font-medium text-cozy-cocoa"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-cozy-sky" />
+                    使用教程
+                  </button>
                   <button
                     type="button"
                     disabled={busy}

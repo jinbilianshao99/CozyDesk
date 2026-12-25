@@ -18,6 +18,12 @@ const LazySettingsModal = lazy(() =>
   })),
 );
 
+const LazyOnboardingGuideModal = lazy(() =>
+  import("./components/OnboardingGuideModal").then((m) => ({
+    default: m.OnboardingGuideModal,
+  })),
+);
+
 const INTERACTIVE_SELECTOR = '[data-cozy-interactive="true"]';
 const INTERACTIVE_PADDING_PX = 4;
 const GOOGLE_FONTS_LINK_ID = "cozydesk-google-fonts";
@@ -42,6 +48,8 @@ export default function App() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const clickThrough = useDesktopStore((state) => state.clickThrough);
   const settingsOpen = useDesktopStore((state) => state.settingsOpen);
+  const guideOpen = useDesktopStore((state) => state.guideOpen);
+  const setGuideOpen = useDesktopStore((state) => state.setGuideOpen);
   const wallpaperBehindIcons = useDesktopStore(
     (state) => state.wallpaperBehindIcons,
   );
@@ -52,6 +60,8 @@ export default function App() {
   const flushSave = useJournalStore((state) => state.flushSave);
 
   const [hasOpenedSettings, setHasOpenedSettings] = useState(settingsOpen);
+  const [hasOpenedGuide, setHasOpenedGuide] = useState(guideOpen);
+  const autoOpenedGuideRef = useRef(false);
   const prevLockedRef = useRef(layoutLocked);
   const lastRegionsKeyRef = useRef<string>("");
 
@@ -60,6 +70,20 @@ export default function App() {
       setHasOpenedSettings(true);
     }
   }, [settingsOpen]);
+
+  useEffect(() => {
+    if (guideOpen) {
+      setHasOpenedGuide(true);
+    }
+  }, [guideOpen]);
+
+  useEffect(() => {
+    if (!hydrated || autoOpenedGuideRef.current) return;
+    autoOpenedGuideRef.current = true;
+    if (!useJournalStore.getState().onboardingCompleted) {
+      setGuideOpen(true);
+    }
+  }, [hydrated, setGuideOpen]);
 
   // Inject Google Fonts asynchronously after mount so startup paint never blocks on CDN.
   useEffect(() => {
@@ -138,7 +162,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri) return;
 
-    const fullInteractive = !layoutLocked || settingsOpen;
+    const fullInteractive = !layoutLocked || settingsOpen || guideOpen;
     if (fullInteractive) {
       const key = "1|";
       if (key !== lastRegionsKeyRef.current) {
@@ -265,7 +289,7 @@ export default function App() {
       unsubscribeJournal();
       window.removeEventListener("resize", scheduleReport);
     };
-  }, [isTauri, layoutLocked, settingsOpen]);
+  }, [isTauri, layoutLocked, settingsOpen, guideOpen]);
 
   const showFallbackWallpaper = !wallpaperBehindIcons && !clickThrough;
   const showMainCanvas =
@@ -281,6 +305,11 @@ export default function App() {
       {hasOpenedSettings && (
         <Suspense fallback={null}>
           <LazySettingsModal />
+        </Suspense>
+      )}
+      {hasOpenedGuide && (
+        <Suspense fallback={null}>
+          <LazyOnboardingGuideModal />
         </Suspense>
       )}
     </div>

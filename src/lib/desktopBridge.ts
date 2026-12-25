@@ -38,6 +38,7 @@ export interface BuiltinWallpaper {
 const EVENT_DESKTOP_STATE_CHANGED = "desktop-state-changed";
 const EVENT_FULLSCREEN_STATE_CHANGED = "fullscreen-state-changed";
 const EVENT_OPEN_SETTINGS = "open-settings-panel";
+const EVENT_OPEN_GUIDE = "open-guide-panel";
 const EVENT_WALLPAPER_CHANGED = "wallpaper-changed";
 const BROWSER_STORE_KEY = "cozydesk_store_v1";
 
@@ -197,6 +198,17 @@ export async function subscribeOpenSettings(
     return () => {};
   }
   return listen<void>(EVENT_OPEN_SETTINGS, () => {
+    handler();
+  });
+}
+
+export async function subscribeOpenGuide(
+  handler: () => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<void>(EVENT_OPEN_GUIDE, () => {
     handler();
   });
 }

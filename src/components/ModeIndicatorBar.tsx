@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { motion } from "framer-motion";
 import {
+  BookOpen,
   CheckCircle2,
   CloudOff,
   Eye,
@@ -34,6 +35,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
     (state) => state.toggleLayoutLocked,
   );
   const setSettingsOpen = useDesktopStore((state) => state.setSettingsOpen);
+  const setGuideOpen = useDesktopStore((state) => state.setGuideOpen);
   const reapplyDesktopBottom = useDesktopStore(
     (state) => state.reapplyDesktopBottom,
   );
@@ -59,6 +61,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
   return (
     <motion.header
       data-cozy-interactive="true"
+      data-cozy-guide-target="topbar"
       initial={{ opacity: 0, y: -12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: "easeOut" }}
@@ -143,6 +146,16 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
 
         {/* Action buttons */}
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            title="打开新手使用教程与功能介绍"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-cozy-paper hover:bg-cozy-sky/12 text-cozy-cocoa border border-cozy-border transition-colors"
+          >
+            <BookOpen className="w-3 h-3 text-cozy-sky" />
+            使用教程
+          </button>
+
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}

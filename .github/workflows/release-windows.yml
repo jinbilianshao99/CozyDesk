@@ -47,5 +47,5 @@ jobs:
             "src-tauri/target/release/bundle/nsis/CozyDesk_${VERSION}_x64-setup.exe" \
             "src-tauri/target/release/bundle/msi/CozyDesk_${VERSION}_x64_zh-CN.msi" \
             --target "${{ github.sha }}" \
-            --title "CozyDesk v${VERSION} — 全面性能优化与低耗运行" \
-            --notes "全面优化前后端性能：壁纸独立窗口解耦减包、Canvas 离屏精灵与显存回收、移除阻塞字体与重滤镜、组件懒加载与渲染隔离、Rust 异步 I/O 与事件唤醒自适应穿透检测。完整变更见 CHANGELOG.md。"
+            --title "CozyDesk v${VERSION} — 新手交互教程与功能使用指南" \
+            --notes "新增交互式新手使用教程与功能介绍：首次安装自动弹出 6 步桌面聚光灯可视化导览、内置手账组件微演示与一键实操按钮、完整功能速查与常见问题解答；支持从顶部状态栏、设置面板和系统托盘随时重开（托盘打开设置/教程时自动退出鼠标穿透）。完整变更见 CHANGELOG.md。"
