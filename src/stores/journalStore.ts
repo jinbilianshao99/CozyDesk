@@ -1,6 +1,20 @@
 import { create } from "zustand";
 import { loadStoreData, saveStoreData } from "../lib/desktopBridge";
 import {
+  DEFAULT_TYPOGRAPHY_SETTINGS,
+  TYPOGRAPHY_PRESETS,
+  createDefaultTypographySettings,
+  isSameTypography,
+  normalizeHexColor,
+  normalizeOptionalHexColor,
+  normalizeTypography,
+  type CalendarHighlightColors,
+  type ModuleFontColors,
+  type TextShadowMode,
+  type TypographySettings,
+  type TypographyTargetId,
+} from "../lib/typographyTypes";
+import {
   clampDimOverlay,
   createDefaultWallpaperSettings,
   isSameWallpaper,
@@ -13,10 +27,17 @@ import {
 } from "../lib/wallpaperTypes";
 
 export {
+  createDefaultTypographySettings,
   createDefaultWallpaperSettings,
+  normalizeTypography,
   normalizeWallpaper,
   type BuiltinWallpaperType,
+  type CalendarHighlightColors,
+  type ModuleFontColors,
   type ParticleStyle,
+  type TextShadowMode,
+  type TypographySettings,
+  type TypographyTargetId,
   type WallpaperMode,
   type WallpaperPresetId,
   type WallpaperSettings,
@@ -72,13 +93,14 @@ export interface WidgetLayout {
   y: number;
   w: number;
   h: number;
-  opacity: number; // 0.35..=1
+  opacity: number; // 0..=1
   visible: boolean;
 }
 
 export interface QuoteSettings {
   customText: string | null;
   hidden: boolean;
+  opacity: number; // 0..=1
 }
 
 export interface PomodoroSettings {
@@ -106,6 +128,7 @@ export interface JournalStoreData {
   quote: QuoteSettings;
   pomodoro: PomodoroSettings;
   countdowns: CountdownItem[];
+  typography: TypographySettings;
   onboardingCompleted: boolean;
 }
 
@@ -178,7 +201,7 @@ function snapToGrid(value: number): number {
 
 function clampOpacity(value: number): number {
   if (!Number.isFinite(value)) return 1;
-  return Math.max(0.35, Math.min(1, Math.round(value * 100) / 100));
+  return Math.max(0, Math.min(1, Math.round(value * 100) / 100));
 }
 
 function clampMinutes(value: number, fallback: number): number {
@@ -389,6 +412,7 @@ export function createDefaultData(): JournalStoreData {
     quote: {
       customText: null,
       hidden: false,
+      opacity: 1,
     },
     pomodoro: {
       focusMinutes: 25,
@@ -396,6 +420,7 @@ export function createDefaultData(): JournalStoreData {
       completedSessions: 0,
     },
     countdowns: createDefaultCountdowns(),
+    typography: createDefaultTypographySettings(),
     onboardingCompleted: false,
   };
 }
@@ -438,7 +463,7 @@ function normalizeLayoutMap(raw: unknown): Record<WidgetId, WidgetLayout> | null
 
 function normalizeQuote(raw: unknown): QuoteSettings {
   if (!raw || typeof raw !== "object") {
-    return { customText: null, hidden: false };
+    return { customText: null, hidden: false, opacity: 1 };
   }
   const obj = raw as Record<string, unknown>;
   return {
@@ -447,6 +472,7 @@ function normalizeQuote(raw: unknown): QuoteSettings {
         ? obj.customText.trim()
         : null,
     hidden: Boolean(obj.hidden),
+    opacity: typeof obj.opacity === "number" ? clampOpacity(obj.opacity) : 1,
   };
 }
 
@@ -593,6 +619,7 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
     quote: normalizeQuote(obj.quote),
     pomodoro: normalizePomodoro(obj.pomodoro),
     countdowns: normalizeCountdowns(obj.countdowns),
+    typography: normalizeTypography(obj.typography),
     onboardingCompleted:
       typeof obj.onboardingCompleted === "boolean"
         ? obj.onboardingCompleted
@@ -656,6 +683,24 @@ interface JournalStore extends JournalStoreData {
   addCountdown: (title: string, targetDate: string, color: PlanDotColor) => void;
   deleteCountdown: (id: string) => void;
 
+  updateGlobalTypography: (
+    patch: Partial<TypographySettings["global"]> & {
+      textShadow?: TextShadowMode;
+    },
+  ) => void;
+  updateModuleTypography: (
+    target: TypographyTargetId,
+    patch: Partial<ModuleFontColors>,
+  ) => void;
+  resetModuleTypography: (target: TypographyTargetId) => void;
+  updateCalendarHighlights: (patch: Partial<CalendarHighlightColors>) => void;
+  resetCalendarHighlights: () => void;
+  applyTypographyPreset: (
+    presetId: string,
+    clearModuleOverrides?: boolean,
+  ) => void;
+  resetAllTypography: () => void;
+
   setOnboardingCompleted: (completed: boolean) => void;
 }
 
@@ -672,6 +717,7 @@ function pickData(state: JournalStore): JournalStoreData {
     quote: state.quote,
     pomodoro: state.pomodoro,
     countdowns: state.countdowns,
+    typography: state.typography,
     onboardingCompleted: state.onboardingCompleted,
   };
 }
@@ -1037,10 +1083,15 @@ export const useJournalStore = create<JournalStore>((set, get) => {
             patch.customText !== undefined
               ? patch.customText?.trim() || null
               : state.quote.customText,
+          opacity:
+            patch.opacity !== undefined
+              ? clampOpacity(patch.opacity)
+              : state.quote.opacity,
         };
         if (
           next.customText === state.quote.customText &&
-          next.hidden === state.quote.hidden
+          next.hidden === state.quote.hidden &&
+          next.opacity === state.quote.opacity
         ) {
           return state;
         }
@@ -1112,6 +1163,185 @@ export const useJournalStore = create<JournalStore>((set, get) => {
         countdowns: state.countdowns.filter((item) => item.id !== id),
       }));
       scheduleSave();
+    },
+
+    updateGlobalTypography: (patch) => {
+      let changed = false;
+      set((state) => {
+        const next: TypographySettings = {
+          ...state.typography,
+          global: {
+            primary:
+              patch.primary !== undefined
+                ? normalizeHexColor(patch.primary, state.typography.global.primary)
+                : state.typography.global.primary,
+            secondary:
+              patch.secondary !== undefined
+                ? normalizeHexColor(
+                    patch.secondary,
+                    state.typography.global.secondary,
+                  )
+                : state.typography.global.secondary,
+            accent:
+              patch.accent !== undefined
+                ? normalizeHexColor(patch.accent, state.typography.global.accent)
+                : state.typography.global.accent,
+          },
+          textShadow: patch.textShadow ?? state.typography.textShadow,
+        };
+        if (isSameTypography(state.typography, next)) return state;
+        changed = true;
+        return { typography: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
+    },
+
+    updateModuleTypography: (target, patch) => {
+      let changed = false;
+      set((state) => {
+        const current = state.typography.modules[target] ?? {};
+        const resolveField = (
+          key: keyof ModuleFontColors,
+        ): string | undefined => {
+          if (!(key in patch)) return current[key];
+          const val = patch[key];
+          if (val === undefined || val === "") return undefined;
+          return normalizeOptionalHexColor(val) ?? current[key];
+        };
+
+        const primary = resolveField("primary");
+        const secondary = resolveField("secondary");
+        const accent = resolveField("accent");
+
+        const nextModules = { ...state.typography.modules };
+        if (primary || secondary || accent) {
+          const entry: ModuleFontColors = {};
+          if (primary) entry.primary = primary;
+          if (secondary) entry.secondary = secondary;
+          if (accent) entry.accent = accent;
+          nextModules[target] = entry;
+        } else {
+          delete nextModules[target];
+        }
+
+        const next: TypographySettings = {
+          ...state.typography,
+          modules: nextModules,
+        };
+        if (isSameTypography(state.typography, next)) return state;
+        changed = true;
+        return { typography: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
+    },
+
+    resetModuleTypography: (target) => {
+      let changed = false;
+      set((state) => {
+        if (!(target in state.typography.modules)) return state;
+        const nextModules = { ...state.typography.modules };
+        delete nextModules[target];
+        changed = true;
+        return { typography: { ...state.typography, modules: nextModules } };
+      });
+      if (changed) {
+        scheduleSave();
+      }
+    },
+
+    updateCalendarHighlights: (patch) => {
+      let changed = false;
+      set((state) => {
+        const cur = state.typography.calendar;
+        const next: TypographySettings = {
+          ...state.typography,
+          calendar: {
+            holiday:
+              patch.holiday !== undefined
+                ? normalizeHexColor(patch.holiday, cur.holiday)
+                : cur.holiday,
+            weekend:
+              patch.weekend !== undefined
+                ? normalizeHexColor(patch.weekend, cur.weekend)
+                : cur.weekend,
+            solarTerm:
+              patch.solarTerm !== undefined
+                ? normalizeHexColor(patch.solarTerm, cur.solarTerm)
+                : cur.solarTerm,
+            todayText:
+              patch.todayText !== undefined
+                ? normalizeHexColor(patch.todayText, cur.todayText)
+                : cur.todayText,
+            todayRing:
+              patch.todayRing !== undefined
+                ? normalizeHexColor(patch.todayRing, cur.todayRing)
+                : cur.todayRing,
+            workdayTag:
+              patch.workdayTag !== undefined
+                ? normalizeHexColor(patch.workdayTag, cur.workdayTag)
+                : cur.workdayTag,
+          },
+        };
+        if (isSameTypography(state.typography, next)) return state;
+        changed = true;
+        return { typography: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
+    },
+
+    resetCalendarHighlights: () => {
+      let changed = false;
+      set((state) => {
+        const next: TypographySettings = {
+          ...state.typography,
+          calendar: { ...DEFAULT_TYPOGRAPHY_SETTINGS.calendar },
+        };
+        if (isSameTypography(state.typography, next)) return state;
+        changed = true;
+        return { typography: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
+    },
+
+    applyTypographyPreset: (presetId, clearModuleOverrides = false) => {
+      const preset = TYPOGRAPHY_PRESETS.find((item) => item.id === presetId);
+      if (!preset) return;
+      let changed = false;
+      set((state) => {
+        const next: TypographySettings = {
+          global: { ...preset.global },
+          textShadow: preset.textShadow,
+          modules: clearModuleOverrides ? {} : state.typography.modules,
+          calendar: { ...preset.calendar },
+        };
+        if (isSameTypography(state.typography, next)) return state;
+        changed = true;
+        return { typography: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
+    },
+
+    resetAllTypography: () => {
+      let changed = false;
+      set((state) => {
+        const next = createDefaultTypographySettings();
+        if (isSameTypography(state.typography, next)) return state;
+        changed = true;
+        return { typography: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
     },
 
     setOnboardingCompleted: (completed) => {

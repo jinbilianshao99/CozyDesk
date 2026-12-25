@@ -47,5 +47,5 @@ jobs:
             "src-tauri/target/release/bundle/nsis/CozyDesk_${VERSION}_x64-setup.exe" \
             "src-tauri/target/release/bundle/msi/CozyDesk_${VERSION}_x64_zh-CN.msi" \
             --target "${{ github.sha }}" \
-            --title "CozyDesk v${VERSION} — 新手交互教程与功能使用指南" \
-            --notes "新增交互式新手使用教程与功能介绍：首次安装自动弹出 6 步桌面聚光灯可视化导览、内置手账组件微演示与一键实操按钮、完整功能速查与常见问题解答；支持从顶部状态栏、设置面板和系统托盘随时重开（托盘打开设置/教程时自动退出鼠标穿透）。完整变更见 CHANGELOG.md。"
+            --title "CozyDesk v${VERSION} — 自定义字体配色、月历高亮与穿透提示优化" \
+            --notes "新增自定义字体颜色与月历高亮：支持 6 套一键场景配色、3 档柔光描边、全局及 7 模块独立字色覆盖、月历节假日/周末/节气/今日 6 项独立高亮与实时预览卡；升级为“背景透明、文字保持 100% 清晰”（0%–100% 透明度）；同时在使用教程与顶部栏强化穿透模式提示（开启穿透后需在右下角状态栏右键图标选择「关闭穿透模式」才可修改）。完整变更见 CHANGELOG.md。"

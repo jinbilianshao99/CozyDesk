@@ -15,13 +15,18 @@ import {
   type BuiltinWallpaper,
   type DesktopModeState,
 } from "../lib/desktopBridge";
+import type { TypographyTargetId } from "../lib/typographyTypes";
 import { useJournalStore } from "./journalStore";
+
+export type SettingsTabId = "wallpaper" | "typography" | "system";
 
 interface DesktopStore extends DesktopModeState {
   isTauri: boolean;
   isSyncing: boolean;
   isFullscreenPaused: boolean;
   settingsOpen: boolean;
+  settingsTab: SettingsTabId;
+  settingsFocusModule: TypographyTargetId | "global";
   guideOpen: boolean;
   builtinWallpapers: BuiltinWallpaper[];
   builtinWallpapersLoading: boolean;
@@ -34,6 +39,11 @@ interface DesktopStore extends DesktopModeState {
   toggleLayoutLocked: (locked: boolean) => Promise<void>;
   toggleParticlesEnabled: (enabled: boolean) => Promise<void>;
   setSettingsOpen: (open: boolean) => void;
+  setSettingsTab: (tab: SettingsTabId) => void;
+  openSettingsAt: (
+    tab: SettingsTabId,
+    focusModule?: TypographyTargetId | "global",
+  ) => void;
   setGuideOpen: (open: boolean) => void;
   reapplyDesktopBottom: () => Promise<void>;
   recordInteraction: (label: string) => void;
@@ -59,6 +69,8 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   isSyncing: false,
   isFullscreenPaused: false,
   settingsOpen: false,
+  settingsTab: "wallpaper",
+  settingsFocusModule: "global",
   guideOpen: false,
   builtinWallpapers: [],
   builtinWallpapersLoading: false,
@@ -207,7 +219,9 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
           ? next.wallpaperBehindIcons
           : prev.wallpaperBehindIcons,
         interactionCount: prev.interactionCount + 1,
-        lastActionText: `${enabled ? "已开启穿透" : "已关闭穿透"} · ${formatNow()}`,
+        lastActionText: enabled
+          ? "已开启穿透（右下角状态栏右键图标关闭）"
+          : `已关闭穿透，恢复可编辑 · ${formatNow()}`,
       });
     } catch (error) {
       set({ errorMessage: `切换穿透模式失败：${String(error)}` });
@@ -266,6 +280,19 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     set((state) => ({
       settingsOpen: open,
       guideOpen: open ? false : state.guideOpen,
+    })),
+
+  setSettingsTab: (tab: SettingsTabId) => set({ settingsTab: tab }),
+
+  openSettingsAt: (
+    tab: SettingsTabId,
+    focusModule?: TypographyTargetId | "global",
+  ) =>
+    set((state) => ({
+      settingsOpen: true,
+      guideOpen: false,
+      settingsTab: tab,
+      settingsFocusModule: focusModule ?? state.settingsFocusModule,
     })),
 
   setGuideOpen: (open: boolean) =>

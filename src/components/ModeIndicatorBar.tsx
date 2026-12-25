@@ -80,7 +80,12 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
                 v0.5
               </span>
             </h1>
-            <p className="text-[10px] text-cozy-latte truncate max-w-[200px]">
+            <p
+              title={lastActionText}
+              className={`text-[10px] text-cozy-latte truncate ${
+                clickThrough ? "max-w-[280px]" : "max-w-[200px]"
+              }`}
+            >
               {lastActionText}
             </p>
           </div>
@@ -100,7 +105,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
             ) : (
               <Eye className="w-3 h-3 text-cozy-peach" />
             )}
-            {clickThrough ? "穿透" : "交互"}
+            {clickThrough ? "穿透中 · 右键状态栏图标关闭" : "交互"}
           </span>
 
           {showFullscreenSleepPill && (
@@ -188,6 +193,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
             type="button"
             disabled={isSyncing}
             onClick={() => void toggleClickThrough(!clickThrough)}
+            title="开启后桌面所有手账卡片与按钮将无法选中；如需恢复修改，请在右下角任务栏状态栏（系统托盘）右键本软件图标选择「关闭穿透模式」"
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-cozy-peach hover:bg-cozy-coral text-cozy-paper border border-cozy-peach shadow-journal-sm transition-colors disabled:opacity-60"
           >
             {clickThrough ? (

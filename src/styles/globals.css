@@ -44,9 +44,9 @@ body,
   border: 1.5px solid var(--cozy-border);
   border-radius: 18px;
   box-shadow:
-    0 10px 28px rgba(138, 102, 82, 0.09),
-    0 2px 6px rgba(138, 102, 82, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    0 10px 28px rgb(138 102 82 / calc(0.09 * var(--cozy-surface-alpha, 1))),
+    0 2px 6px rgb(138 102 82 / calc(0.04 * var(--cozy-surface-alpha, 1))),
+    inset 0 1px 0 rgb(255 255 255 / calc(0.72 * var(--cozy-surface-alpha, 1)));
   overflow: hidden;
   contain: layout style;
 }
@@ -56,7 +56,7 @@ body,
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: 0.05;
+  opacity: calc(0.05 * var(--cozy-surface-alpha, 1));
   background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAgMAAADXB5lNAAAADFBMVEWKZlKKZlKKZlKKZlJ5EXG/AAAABHRSTlMAVar/oA4xLwAABEtJREFUeNoBQAS/+wAJUMBR3h6WDKjMpBhO5phXAOYS4Z/Zb5cBc/gotySWSwoARDF21u8UhQEIbXfQ78DhXQDbTAF/cc7vWQg0EHEOmbbgAMGYaeIYGmbg4JnwEnSiUtUAcbZM16UeiuCYOs2MbKK7lwDbKe/dKGVBz39Q1xN79+bbACahXU+8fPK9287dMN0ueu4AMJAUVx6RgvRILiPO3b+ktwDjnaqEffwna7rqRhXoZmGCAHC/ksPBYTf7gWFRP4axnFkABrO7w6BIfnzuhvsyozxvGQC8FjEx6/d1Lorfr5dy/cYzAB06y7Bkw2CKtdU3XuOTrucAx6jg5lkLJK1aboxeMjrhyQA7ELBftz4n2KOTEJUVklkEAJhhw+NLD88JGu8H3vy6nAMAJI7KhdKJyGqFxB/moFC/+QAsuHBlqD12MzL+MnjHzpkGAJRlR/pz6IvCg820yEfaviIAOmGtLk4pbVSCdVzntbb71QCOCG3HjOckiUt8CXJgfDFsAJ0g86Ikkp9TJEr4aKL/n6MANoKvey4ORxGsesbpB8rbRADcopZFcrQv8Y+VwZZomYVgAAnOt7B/2atictQvWl/sPWAAvg2uMaPhOpcBvWnrso45NwBQTt3xb56taae6j5iLtaRRAEOxH9qBHT2CK95J5KX4xeQAt6ikOeKV3vU4BWxzN844QwCAy17/GHUL9eZDFAxPUZplAOh8u9t1nPdmOEsF2hTXa+oAvOaxS5Z3r9l0ANRHjwwo0ABWrL1gP8E+BeCGFyXtINLiAPb3JCd6AuhH8CLLxdatHuwAp3GO7tp5627hTePZnz/IGQA7Al72MsGrez4gIVb3Xx/FAIGnLvK2GGGffdeWyNf/9BgAmfCjcY6MW1UpqhyVZ9vw6wDg43eqeAwfNZiiTnAcXCNxAMCp1B5fQTuWGJeHxwp+cAkADvxiFstEzJBHpmC4j42YEAATtTZ6IFM6jJp7VMYjhfGBAOwcNauuRRH7J7gYZGyk9MQABXiAdIMfz2WtG/C3U765JACOUWHlaJecBTJZgUiypfmXAKUxk2GkslKA/f7NcIoJ0LMAdCXqQ9Iy0FjL+NucvmELTwDeMTVUzWg+szUCu/G3OToqALFusd+EtFRMmvBvemIxVbAA1Gr7nsKjKqlTk6/GeljZhgBuqzDTsVvZOYOVx//BiQWkAOQrtuXFUSOAA/LUsnCDWbkAN5ANAnrBKsAWuKT+/RE/eAB88KGN7QfTmh9Pz4w8Ceh7ALBKoHclN2MPcPVO9utelaUAi+wNBmkksdj+CdltFM6WLQAYuJR8lqnC1LOi8mBBccTgAAYb/4wAii/NXmhAyZ1WRMgAh6UhvprSXpv6xJYA0ttnOABXV4dKRvwin4t68dSVYeP1AMRURnIf11mx9B0cDT43420ALkA24eut9urR0eHB8Jg+HwAZFJEu9Aql8nCiv28yNbiYf7IRAQXzYJoAAAAASUVORK5CYII=");
   background-repeat: repeat;
   background-size: 64px 64px;
@@ -80,6 +80,7 @@ body,
   border: 1px dashed rgba(229, 207, 194, 0.9);
   border-radius: 4px;
   box-shadow: 0 2px 6px rgba(138, 102, 82, 0.08);
+  opacity: var(--cozy-surface-alpha, 1);
   pointer-events: none;
 }
 
@@ -88,7 +89,7 @@ body,
     to bottom,
     transparent,
     transparent 25px,
-    rgba(229, 207, 194, 0.65) 26px
+    rgb(229 207 194 / calc(0.65 * var(--cozy-surface-alpha, 1))) 26px
   );
   line-height: 26px;
 }
@@ -98,7 +99,7 @@ body,
     to bottom,
     transparent,
     transparent 33px,
-    rgba(229, 207, 194, 0.78) 34px
+    rgb(229 207 194 / calc(0.78 * var(--cozy-surface-alpha, 1))) 34px
   );
   background-position: 0 0;
 }
@@ -125,10 +126,51 @@ body,
 .cozy-dot-grid {
   background-image: radial-gradient(
     circle,
-    rgba(229, 207, 194, 0.65) 1px,
+    rgb(229 207 194 / calc(0.65 * var(--cozy-surface-alpha, 1))) 1px,
     transparent 1px
   );
   background-size: 16px 16px;
+}
+
+.cozy-widget-surface {
+  --cozy-paper: rgb(253 246 233 / var(--cozy-surface-alpha, 1));
+  --cozy-beige: rgb(247 235 217 / var(--cozy-surface-alpha, 1));
+  --cozy-sakura: rgb(245 214 211 / var(--cozy-surface-alpha, 1));
+  --cozy-border: rgb(229 207 194 / var(--cozy-surface-alpha, 1));
+  --cozy-mint: rgb(238 246 240 / var(--cozy-surface-alpha, 1));
+  --cozy-mint-border: rgb(201 223 208 / var(--cozy-surface-alpha, 1));
+  --cozy-sakura-paper: rgb(253 240 238 / var(--cozy-surface-alpha, 1));
+  --cozy-sakura-border: rgb(239 199 195 / var(--cozy-surface-alpha, 1));
+  text-shadow: var(--cozy-widget-text-shadow, none);
+}
+
+.cozy-widget-surface .text-cozy-paper {
+  color: #fdf6e9;
+  text-shadow: none;
+}
+
+.cozy-widget-surface button.bg-cozy-peach,
+.cozy-widget-surface button.bg-cozy-sage {
+  text-shadow: none;
+}
+
+.cozy-opaque-popover {
+  --cozy-surface-alpha: 1;
+  --cozy-paper: #fdf6e9;
+  --cozy-beige: #f7ebd9;
+  --cozy-sakura: #f5d6d3;
+  --cozy-border: #e5cfc2;
+  --cozy-mint: #eef6f0;
+  --cozy-mint-border: #c9dfd0;
+  --cozy-sakura-paper: #fdf0ee;
+  --cozy-sakura-border: #efc7c3;
+  --cozy-cocoa: #5c4638;
+  --cozy-latte: #9b8374;
+  --cozy-coral: #d66d67;
+  --cozy-sky: #6a9ac4;
+  --cozy-peach: #e8989a;
+  --cozy-widget-text-shadow: none;
+  text-shadow: none;
 }
 
 button:focus-visible,

@@ -12,10 +12,13 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
+  Type,
   Upload,
   X,
 } from "lucide-react";
+import { TypographySettingsPanel } from "./TypographySettingsPanel";
 import {
   exportStoreBackup,
   fetchAutostartEnabled,
@@ -26,7 +29,7 @@ import {
   toAssetUrl,
   type BuiltinWallpaper,
 } from "../lib/desktopBridge";
-import { useDesktopStore } from "../stores/desktopStore";
+import { useDesktopStore, type SettingsTabId } from "../stores/desktopStore";
 import {
   CORE_WIDGET_IDS,
   OPTIONAL_WIDGET_IDS,
@@ -212,6 +215,11 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
     (state) => state.toggleParticlesEnabled,
   );
   const setGuideOpen = useDesktopStore((state) => state.setGuideOpen);
+  const settingsTab = useDesktopStore((state) => state.settingsTab);
+  const setSettingsTab = useDesktopStore((state) => state.setSettingsTab);
+  const settingsFocusModule = useDesktopStore(
+    (state) => state.settingsFocusModule,
+  );
   const isTauri = useDesktopStore((state) => state.isTauri);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
 
@@ -460,7 +468,7 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                 壁纸与外观设置
               </h2>
               <p className="text-[11px] text-cozy-latte">
-                主题壁纸、氛围粒子、小组件开关、开机自启与备份
+                主题壁纸、自定义字色、节假日高亮、小组件与备份
               </p>
             </div>
           </div>
@@ -474,18 +482,57 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-            {feedback && (
-              <div
-                className={`text-[11px] px-3 py-1.5 rounded-xl border ${
-                  feedback.kind === "ok"
-                    ? "bg-cozy-mint border-cozy-mint-border text-cozy-cocoa"
-                    : "bg-cozy-coral/12 border-cozy-coral/35 text-cozy-coral"
+        {/* Top-level Settings Tabs */}
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-cozy-beige p-1 border border-cozy-border shrink-0">
+          {(
+            [
+              { id: "wallpaper", label: "壁纸与动效", icon: Palette },
+              { id: "typography", label: "字体与配色", icon: Type },
+              { id: "system", label: "组件与系统", icon: SlidersHorizontal },
+            ] as ReadonlyArray<{
+              id: SettingsTabId;
+              label: string;
+              icon: typeof Palette;
+            }>
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = settingsTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSettingsTab(tab.id)}
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  active
+                    ? "bg-cozy-peach text-cozy-paper shadow-journal-sm"
+                    : "text-cozy-latte hover:text-cozy-cocoa hover:bg-cozy-paper/60"
                 }`}
               >
-                {feedback.text}
-              </div>
-            )}
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
+        {feedback && (
+          <div
+            className={`text-[11px] px-3 py-1.5 rounded-xl border ${
+              feedback.kind === "ok"
+                ? "bg-cozy-mint border-cozy-mint-border text-cozy-cocoa"
+                : "bg-cozy-coral/12 border-cozy-coral/35 text-cozy-coral"
+            }`}
+          >
+            {feedback.text}
+          </div>
+        )}
+
+        {settingsTab === "typography" && (
+          <TypographySettingsPanel focusModule={settingsFocusModule} />
+        )}
+
+        {settingsTab === "wallpaper" && (
+          <>
             {/* Section 1: Wallpaper */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -790,9 +837,13 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
             </section>
+          </>
+        )}
 
+        {settingsTab === "system" && (
+          <>
             {/* Section 3: Core & Optional Mini Widgets */}
-            <section className="space-y-2 border-t border-cozy-border/70 pt-3">
+            <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-cozy-cocoa inline-flex items-center gap-1.5">
                   <LayoutGrid className="w-3.5 h-3.5 text-cozy-sky" />
@@ -936,6 +987,8 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
             </section>
+          </>
+        )}
       </motion.div>
     </motion.div>
   );

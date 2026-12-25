@@ -192,7 +192,12 @@ export const CountdownWidget = memo(function CountdownWidget() {
 
           <div className="px-3 py-2 flex items-baseline justify-center gap-1">
             {hero.days === 0 ? (
-              <span className="font-display text-2xl font-semibold text-cozy-coral">
+              <span
+                className="font-display text-2xl font-semibold"
+                style={{
+                  color: "var(--cozy-custom-accent, var(--cozy-coral))",
+                }}
+              >
                 就是今天！
               </span>
             ) : (
@@ -202,8 +207,15 @@ export const CountdownWidget = memo(function CountdownWidget() {
                 </span>
                 <span
                   className={`font-display text-4xl font-semibold leading-none ${
-                    hero.days > 0 ? "text-cozy-coral" : "text-cozy-latte"
+                    hero.days > 0 ? "" : "text-cozy-latte"
                   }`}
+                  style={
+                    hero.days > 0
+                      ? {
+                          color: "var(--cozy-custom-accent, var(--cozy-coral))",
+                        }
+                      : undefined
+                  }
                 >
                   {Math.abs(hero.days)}
                 </span>

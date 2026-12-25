@@ -20,27 +20,28 @@ interface JournalCardProps {
 const ACCENT_MAP = {
   peach: {
     badge: "bg-cozy-sakura/80 text-cozy-cocoa border-cozy-peach/45",
-    icon: "text-cozy-coral",
+    iconColor: "var(--cozy-coral)",
     tape: "bg-cozy-sakura/85",
   },
   sky: {
     badge: "bg-cozy-sky/18 text-cozy-sky border-cozy-sky/40",
-    icon: "text-cozy-sky",
+    iconColor: "var(--cozy-sky)",
     tape: "bg-cozy-sky/25",
   },
   coral: {
     badge: "bg-cozy-coral/15 text-cozy-coral border-cozy-coral/35",
-    icon: "text-cozy-coral",
+    iconColor: "var(--cozy-coral)",
     tape: "bg-cozy-peach/45",
   },
   star: {
-    badge: "bg-cozy-star/35 text-cozy-cocoa border-cozy-star-stroke/50",
-    icon: "text-cozy-star-stroke",
+    badge:
+      "bg-[rgb(246_213_116/calc(0.35*var(--cozy-surface-alpha,1)))] text-cozy-cocoa border-[rgb(212_168_78/calc(0.5*var(--cozy-surface-alpha,1)))]",
+    iconColor: "var(--cozy-star-stroke)",
     tape: "bg-cozy-star/45",
   },
   sage: {
     badge: "bg-cozy-mint text-cozy-cocoa border-cozy-mint-border",
-    icon: "text-cozy-sage",
+    iconColor: "var(--cozy-sage)",
     tape: "bg-cozy-mint-border/75",
   },
 } as const;
@@ -80,6 +81,7 @@ export function JournalCard({
       {cornerSticker && (
         <div
           className="pointer-events-none select-none absolute -top-3.5 -right-2.5 z-20 drop-shadow-[0_3px_6px_rgba(138,102,82,0.16)]"
+          style={{ opacity: "var(--cozy-surface-alpha, 1)" }}
           aria-hidden="true"
         >
           {cornerSticker}
@@ -90,7 +92,13 @@ export function JournalCard({
       <div className="relative z-10 flex items-center justify-between gap-2 px-3.5 py-2 bg-gradient-to-r from-cozy-sakura/55 via-cozy-sakura/35 to-cozy-beige/45 border-b border-cozy-border/90 rounded-t-[16px] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-6 h-6 rounded-lg bg-cozy-paper border border-cozy-border flex items-center justify-center shrink-0">
-            <Icon className={`w-3.5 h-3.5 ${styles.icon}`} strokeWidth={2.2} />
+            <Icon
+              className="w-3.5 h-3.5"
+              style={{
+                color: `var(--cozy-custom-accent, ${styles.iconColor})`,
+              }}
+              strokeWidth={2.2}
+            />
           </div>
           <h2 className="font-display text-sm font-semibold text-cozy-cocoa truncate">
             {title}

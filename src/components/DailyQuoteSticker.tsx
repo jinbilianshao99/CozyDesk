@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, type MotionStyle } from "framer-motion";
 import { Eye, EyeOff, RotateCcw, Sparkles } from "lucide-react";
+import { buildModuleTypographyStyle } from "../lib/typographyTypes";
 import { useDesktopStore } from "../stores/desktopStore";
 import { useJournalStore } from "../stores/journalStore";
 
@@ -40,6 +41,19 @@ function getDailyQuoteIndex(date: Date): number {
 export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
   const quote = useJournalStore((state) => state.quote);
   const updateQuote = useJournalStore((state) => state.updateQuote);
+  const globalPrimary = useJournalStore(
+    (state) => state.typography.global.primary,
+  );
+  const globalSecondary = useJournalStore(
+    (state) => state.typography.global.secondary,
+  );
+  const globalAccent = useJournalStore(
+    (state) => state.typography.global.accent,
+  );
+  const textShadow = useJournalStore((state) => state.typography.textShadow);
+  const quoteOverride = useJournalStore(
+    (state) => state.typography.modules.quote,
+  );
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
 
   const [editing, setEditing] = useState(false);
@@ -48,6 +62,29 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
   const dailyText = useMemo(() => {
     return HEALING_QUOTES[getDailyQuoteIndex(new Date())];
   }, []);
+
+  const quoteStyle = useMemo(
+    () =>
+      buildModuleTypographyStyle({
+        target: "quote",
+        global: {
+          primary: globalPrimary,
+          secondary: globalSecondary,
+          accent: globalAccent,
+        },
+        textShadow,
+        override: quoteOverride,
+        surfaceAlpha: quote.opacity,
+      }),
+    [
+      globalPrimary,
+      globalSecondary,
+      globalAccent,
+      textShadow,
+      quoteOverride,
+      quote.opacity,
+    ],
+  );
 
   const displayedText = quote.customText || dailyText;
 
@@ -94,21 +131,26 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
           transition={{ duration: 0.4 }}
           onDoubleClick={openEditor}
           title="双击可自定义或隐藏语录贴片"
-          className={`group cursor-text px-3 py-2 transition-all rounded-2xl ${
+          style={quoteStyle as MotionStyle}
+          className={`cozy-widget-surface group cursor-text px-3 py-2 transition-all rounded-2xl ${
             !layoutLocked
               ? "border border-dashed border-cozy-peach/65 bg-cozy-paper/75"
               : "bg-cozy-paper/70 border border-cozy-border/45 hover:bg-cozy-paper/85 shadow-journal-sm"
           }`}
         >
           <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-cozy-latte/90 mb-1">
-            <Sparkles className="w-3 h-3 text-cozy-peach" strokeWidth={2.2} />
+            <Sparkles
+              className="w-3 h-3"
+              style={{ color: "var(--cozy-mod-accent, var(--cozy-peach))" }}
+              strokeWidth={2.2}
+            />
             <span>{quote.customText ? "我的今日便签" : "每日治愈语录"}</span>
             <span className="opacity-0 group-hover:opacity-100 transition-opacity font-normal text-cozy-latte/75">
               · 双击编辑
             </span>
           </div>
 
-          <p className="font-display text-[15px] leading-relaxed text-cozy-cocoa/90 drop-shadow-[0_1px_1px_rgba(253,246,233,0.9)]">
+          <p className="font-display text-[15px] leading-relaxed text-cozy-cocoa/90">
             “{displayedText}”
           </p>
 
@@ -116,7 +158,8 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
           <svg
             viewBox="0 0 180 12"
             fill="none"
-            className="w-28 h-2.5 mt-2 text-cozy-peach/75"
+            className="w-28 h-2.5 mt-2 opacity-75"
+            style={{ color: "var(--cozy-mod-accent, var(--cozy-peach))" }}
             aria-hidden="true"
           >
             <path
@@ -137,7 +180,7 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.96 }}
             transition={{ duration: 0.16 }}
-            className="mt-2 w-[272px] rounded-[18px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-3 flex flex-col gap-2"
+            className="cozy-opaque-popover mt-2 w-[272px] rounded-[18px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-3 flex flex-col gap-2"
           >
             <textarea
               rows={2}

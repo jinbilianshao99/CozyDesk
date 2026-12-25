@@ -1,10 +1,14 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Rnd, type RndDragCallback, type RndResizeCallback } from "react-rnd";
-import { Eye, EyeOff, GripHorizontal, Lock, RotateCcw } from "lucide-react";
+import { Eye, EyeOff, GripHorizontal, Lock, Palette, RotateCcw } from "lucide-react";
 import { CalendarWidget } from "./widgets/CalendarWidget";
 import { MemoWidget } from "./widgets/MemoWidget";
 import { ProgressWidget } from "./widgets/ProgressWidget";
 import { TodoWidget } from "./widgets/TodoWidget";
+import {
+  buildModuleTypographyStyle,
+  hasModuleOverride,
+} from "../lib/typographyTypes";
 import { useDesktopStore } from "../stores/desktopStore";
 import {
   ALL_WIDGET_IDS,
@@ -80,7 +84,49 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
   const updateWidgetLayout = useJournalStore(
     (state) => state.updateWidgetLayout,
   );
+  const globalPrimary = useJournalStore(
+    (state) => state.typography.global.primary,
+  );
+  const globalSecondary = useJournalStore(
+    (state) => state.typography.global.secondary,
+  );
+  const globalAccent = useJournalStore(
+    (state) => state.typography.global.accent,
+  );
+  const textShadow = useJournalStore((state) => state.typography.textShadow);
+  const modOverride = useJournalStore((state) => state.typography.modules[id]);
+  const calHighlights = useJournalStore((state) =>
+    id === "calendar" ? state.typography.calendar : null,
+  );
+  const openSettingsAt = useDesktopStore((state) => state.openSettingsAt);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
+
+  const widgetStyle = useMemo(
+    () =>
+      buildModuleTypographyStyle({
+        target: id,
+        global: {
+          primary: globalPrimary,
+          secondary: globalSecondary,
+          accent: globalAccent,
+        },
+        textShadow,
+        override: modOverride,
+        calendar: calHighlights,
+        surfaceAlpha: layout.opacity,
+      }),
+    [
+      id,
+      globalPrimary,
+      globalSecondary,
+      globalAccent,
+      textShadow,
+      modOverride,
+      calHighlights,
+      layout.opacity,
+    ],
+  );
+  const isCustomColor = hasModuleOverride(modOverride);
 
   const handleMouseDown = useCallback(() => {
     if (!isTop) {
@@ -147,9 +193,13 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
             ? "ring-2 ring-dashed ring-cozy-peach/85 shadow-journal"
             : ""
         }`}
-        style={{ opacity: layout.opacity }}
       >
-        <div className="w-full h-full">{renderWidget(id)}</div>
+        <div
+          className="w-full h-full cozy-widget-surface"
+          style={widgetStyle}
+        >
+          {renderWidget(id)}
+        </div>
 
         {/* Unlocked Edit Controls rendered INSIDE top edge with opaque cream fill to cover card header cleanly */}
         {!layoutLocked && (
@@ -161,17 +211,20 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <label className="inline-flex items-center gap-1 text-cozy-latte">
-                  <span className="font-display w-7 text-right">
+                <label
+                  className="inline-flex items-center gap-1 text-cozy-latte"
+                  title="调节卡片背景透明度（文字保持 100% 清晰）"
+                >
+                  <span className="font-display w-8 text-right">
                     {Math.round(layout.opacity * 100)}%
                   </span>
                   <input
                     type="range"
-                    min={35}
+                    min={0}
                     max={100}
                     step={5}
                     value={Math.round(layout.opacity * 100)}
-                    aria-label={`${WIDGET_LABELS[id]} 透明度`}
+                    aria-label={`${WIDGET_LABELS[id]} 背景透明度`}
                     onChange={(e) =>
                       updateWidgetLayout(id, {
                         opacity: Number(e.target.value) / 100,
@@ -180,6 +233,21 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
                     className="w-14 accent-[#E8989A] cursor-pointer"
                   />
                 </label>
+                <button
+                  type="button"
+                  onClick={() => openSettingsAt("typography", id)}
+                  title={`自定义 ${WIDGET_LABELS[id]} 字体颜色`}
+                  className="relative inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-cozy-beige hover:bg-cozy-sakura/60 border border-cozy-border text-cozy-cocoa transition-colors"
+                >
+                  <Palette className="w-3 h-3 text-cozy-peach" />
+                  字色
+                  {isCustomColor && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-cozy-peach"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {

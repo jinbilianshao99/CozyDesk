@@ -407,7 +407,7 @@ export const ProgressWidget = memo(function ProgressWidget() {
         <button
           type="button"
           onClick={() => setIsAdding((v) => !v)}
-          className="inline-flex items-center gap-1 px-2 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-star/35 border border-cozy-border text-[11px] font-medium text-cozy-cocoa transition-colors"
+          className="inline-flex items-center gap-1 px-2 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-beige border border-cozy-border text-[11px] font-medium text-cozy-cocoa transition-colors"
         >
           {isAdding ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
           {isAdding ? "收起" : "新增"}
@@ -430,7 +430,10 @@ export const ProgressWidget = memo(function ProgressWidget() {
               </strong>{" "}
               / {maxTotalStars} ★
             </span>
-            <span className="font-display text-cozy-peach font-semibold">
+            <span
+              className="font-display font-semibold"
+              style={{ color: "var(--cozy-mod-accent, var(--cozy-peach))" }}
+            >
               {totalPercent}%
             </span>
           </div>

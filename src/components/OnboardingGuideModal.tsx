@@ -144,7 +144,7 @@ const REFERENCE_GROUPS: ReadonlyArray<{
       },
       {
         name: "手动穿透模式（开穿透）",
-        desc: "开启后整个手账层均忽略鼠标点击，适合全神贯注操作桌面文件。",
+        desc: "开启后桌面上的所有选项和按钮都无法选中，需在 Windows 屏幕右下角状态栏（系统托盘）找到 CozyDesk 图标，鼠标右键点击选择「关闭穿透模式」后才可修改。",
       },
       {
         name: "重新贴底按钮",
@@ -187,6 +187,10 @@ const REFERENCE_GROUPS: ReadonlyArray<{
         desc: "内置 3 套暖系预设、data/ 目录内置静态/动态壁纸库、本地图片/视频导入与原生透明模式。",
       },
       {
+        name: "自定义字体颜色与月历高亮",
+        desc: "设置内「字体与配色」提供 6 套一键场景配色、文字柔光描边、单模块字色覆盖与节假日/周末/节气/今日独立高亮。",
+      },
+      {
         name: "动态壁纸与全屏自动休眠",
         desc: "支持 MP4/WebM 静音循环视频；检测到全屏游戏/视频时自动暂停动态壁纸与粒子动效。",
       },
@@ -206,11 +210,11 @@ const REFERENCE_GROUPS: ReadonlyArray<{
     items: [
       {
         name: "自由拖拽排版",
-        desc: "点击「解锁排版」即可 16px 网格吸附拖拽缩放、调整单卡片透明度（35%–100%）与显隐。",
+        desc: "点击「解锁排版」即可 16px 网格吸附拖拽缩放、调整卡片背景透明度（0%–100%，仅背景透明而文字常亮）、点击「字色」快捷调色与显隐。",
       },
       {
         name: "系统托盘菜单",
-        desc: "右键右下角托盘图标可快速解锁排版、关闭穿透、开关粒子、打开设置/教程或退出应用。",
+        desc: "右键右下角托盘图标可关闭穿透模式、解锁排版、开关粒子、打开设置/教程或退出应用。",
       },
       {
         name: "开机自启与 JSON 备份",
@@ -222,12 +226,16 @@ const REFERENCE_GROUPS: ReadonlyArray<{
 
 const FAQ_LIST: ReadonlyArray<{ q: string; a: string }> = [
   {
-    q: "任务栏里找不到 CozyDesk 图标，怎么退出或重启？",
-    a: "CozyDesk 为了不打扰日常工作，默认隐藏了任务栏和 Alt+Tab 图标。请在屏幕右下角系统托盘（可能折叠在「^」箭头里）右键点击 CozyDesk 图标，即可选择「退出应用」。",
+    q: "开启穿透后，桌面的按钮和选项都无法选中，怎么恢复修改？",
+    a: "开启穿透（透视）后，整个桌面手账层会忽略鼠标点击，所有选项都无法直接选中。请在 Windows 屏幕右下角任务栏状态栏（系统托盘，若折叠请先点击「^」向上箭头）找到 CozyDesk 图标，鼠标右键点击并选择「关闭穿透模式」后才可继续修改（右键直接选择「壁纸与外观设置」或「使用教程与功能介绍」也会自动帮您关闭穿透）。",
   },
   {
-    q: "不小心点了「开穿透」，点不到按钮怎么办？",
-    a: "完全不用慌！右键点击右下角系统托盘里的 CozyDesk 图标，选择「关闭穿透模式」（或者直接点「壁纸与外观设置 / 使用教程与功能介绍」，程序会自动帮您解除穿透）。",
+    q: "壁纸色调与模块字色相近，或调低透明度后文字不够显眼怎么办？",
+    a: "现在调低卡片透明度（0%–100%）只会淡化纸张背景，文字始终保持 100% 清晰。您还可以打开「壁纸与设置 → 字体与配色」（或解锁排版后点卡片顶栏「字色」按钮），一键套用「星夜霜白 / 浓咖醒目」等场景配色、开启「浅底/深底柔光描边」，并为月历节假日、周末、节气与「今日」单独指定醒目高亮色。",
+  },
+  {
+    q: "任务栏里找不到 CozyDesk 图标，怎么退出或重启？",
+    a: "CozyDesk 为了不打扰日常工作，默认隐藏了任务栏和 Alt+Tab 图标。请在屏幕右下角系统托盘（可能折叠在「^」箭头里）右键点击 CozyDesk 图标，即可选择「退出应用」。",
   },
   {
     q: "怎么导入自己的动态视频壁纸或增删内置壁纸？",
@@ -239,7 +247,7 @@ const FAQ_LIST: ReadonlyArray<{ q: string; a: string }> = [
   },
   {
     q: "重装软件或换电脑会丢失手账记录吗？",
-    a: "所有打卡、待办、计划、便签与排版均保存在 %APPDATA%\\CozyDesk\\store.json。建议定期在「壁纸与设置 → 系统与数据备份」中点击「导出 JSON 备份」，换机后一键恢复即可。",
+    a: "所有打卡、待办、计划、便签与排版均保存在 %APPDATA%\\CozyDesk\\store.json。建议定期在「壁纸与设置 → 组件与系统」中点击「导出 JSON 备份」，换机后一键恢复即可。",
   },
 ];
 
@@ -359,6 +367,7 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
     (state) => state.toggleLayoutLocked,
   );
   const setSettingsOpen = useDesktopStore((state) => state.setSettingsOpen);
+  const openSettingsAt = useDesktopStore((state) => state.openSettingsAt);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
 
   const layouts = useJournalStore((state) => state.layouts);
@@ -487,6 +496,12 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
     setOnboardingCompleted(true);
     setSettingsOpen(true);
     recordInteraction("教程：前往壁纸与设置");
+  };
+
+  const handleOpenTypographyNow = () => {
+    setOnboardingCompleted(true);
+    openSettingsAt("typography", "global");
+    recordInteraction("教程：前往字体与配色");
   };
 
   const handleEnableWidget = (id: "pomodoro" | "countdown", label: string) => {
@@ -800,12 +815,20 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
                       </div>
                     </div>
 
-                    <div className="rounded-xl bg-cozy-star/25 border border-cozy-star-stroke/55 p-3 flex items-start gap-2">
-                      <HelpCircle className="w-4 h-4 text-cozy-star-stroke shrink-0 mt-0.5" />
-                      <div className="text-[11px]">
-                        <strong>防迷路提示：</strong>点击「开穿透」后，桌面所有卡片都会忽略鼠标点击。如需恢复交互或退出软件，请到屏幕右下角
-                        <strong>系统托盘</strong>
-                        （可能折叠在「^」里）右键点击 CozyDesk 图标操作。
+                    <div className="rounded-xl bg-cozy-coral/12 border border-cozy-coral/45 p-3 flex items-start gap-2">
+                      <HelpCircle className="w-4 h-4 text-cozy-coral shrink-0 mt-0.5" />
+                      <div className="text-[11px] leading-relaxed">
+                        <strong className="text-cozy-coral">
+                          重要提示：开启穿透后，桌面所有选项都将无法选中！
+                        </strong>
+                        <p className="mt-0.5 text-cozy-cocoa">
+                          开启「开穿透」后，桌面上的按钮与卡片均无法点击或修改。如需恢复操作，请前往{" "}
+                          <strong>
+                            Windows 屏幕右下角任务栏状态栏（系统托盘，若折叠请先点「^」箭头）→
+                            找到 CozyDesk 图标 → 鼠标右键 → 选择「关闭穿透模式」
+                          </strong>{" "}
+                          才可继续修改。
+                        </p>
                       </div>
                     </div>
                   </>
@@ -986,7 +1009,7 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
                           自由拖拽排版（16px 网格吸附）
                         </div>
                         <p className="text-cozy-latte">
-                          进入解锁态后，拖动卡片顶栏可移动位置，拖动右下角可缩放大小，还能单独调整每张卡片的透明度（35%–100%）、隐藏/恢复或一键重置默认排版。
+                          进入解锁态后，拖动卡片顶栏可移动位置，拖动右下角可缩放大小，还能单独调整每张卡片的背景透明度（0%–100%，仅背景透明、文字常亮）、点击「字色」快捷调色、隐藏/恢复或一键重置默认排版。
                         </p>
                         <button
                           type="button"
@@ -1030,6 +1053,24 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
                           默认开启「全屏应用自动休眠」，打游戏或看全屏视频时自动暂停动态壁纸与粒子。
                         </li>
                       </ul>
+                    </div>
+
+                    <div className="rounded-xl bg-cozy-beige/45 border border-cozy-border p-3 space-y-1.5 text-[11px]">
+                      <div className="font-semibold text-cozy-cocoa flex items-center gap-1.5">
+                        <Palette className="w-3.5 h-3.5 text-cozy-coral" />
+                        <span>自定义字体颜色与月历高亮</span>
+                      </div>
+                      <p className="text-cozy-latte leading-relaxed">
+                        壁纸色调与字色相近时，可前往「壁纸与设置 → 字体与配色」一键切换 6 套场景配色、开启浅/深底柔光描边、按模块独立调色，并自定义节假日、周末、节气与「今日」高亮色。
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleOpenTypographyNow}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[11px] font-semibold shadow-journal-sm transition-colors"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        前往字体与配色
+                      </button>
                     </div>
 
                     <div className="rounded-xl bg-cozy-sakura/30 border border-dashed border-cozy-peach/65 p-3 space-y-2">
@@ -1096,7 +1137,7 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
                         </div>
                       </div>
 
-                      <div className="pt-1">
+                      <div className="pt-1 flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={handleOpenSettingsNow}
@@ -1122,7 +1163,7 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
                           系统托盘
                         </div>
                         <p className="text-[11px] text-cozy-latte">
-                          右键右下角 CozyDesk 托盘图标，可随时开关穿透、解锁排版、开粒子或退出应用。
+                          开启穿透后若无法选中桌面选项，请右键状态栏右下角 CozyDesk 图标选择「关闭穿透模式」；也可由此解锁排版或退出应用。
                         </p>
                       </div>
                       <div className="rounded-xl bg-cozy-beige/45 border border-cozy-border p-3 space-y-1">

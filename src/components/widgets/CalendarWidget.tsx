@@ -186,7 +186,7 @@ const CalendarCheckInPopover = memo(function CalendarCheckInPopover({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.16 }}
-      className="absolute inset-0 z-30 flex items-center justify-center p-3 bg-cozy-paper/65 backdrop-blur-[2px] rounded-b-[16px]"
+      className="cozy-opaque-popover absolute inset-0 z-30 flex items-center justify-center p-3 bg-cozy-paper/65 backdrop-blur-[2px] rounded-b-[16px]"
       onClick={onClose}
     >
       <motion.div
@@ -437,7 +437,10 @@ export const CalendarWidget = memo(function CalendarWidget() {
       {/* Top Month Banner */}
       <div className="flex items-baseline justify-between px-1 pb-2 shrink-0">
         <div className="flex items-baseline gap-2">
-          <span className="font-display text-3xl font-semibold text-cozy-peach leading-none">
+          <span
+            className="font-display text-3xl font-semibold leading-none"
+            style={{ color: "var(--cozy-mod-accent, var(--cozy-peach))" }}
+          >
             {viewMonth}月
           </span>
           <span className="font-display text-sm font-medium text-cozy-latte tracking-wide">
@@ -454,7 +457,12 @@ export const CalendarWidget = memo(function CalendarWidget() {
         {WEEKDAYS.map((wd, idx) => (
           <span
             key={wd}
-            className={idx >= 5 ? "text-cozy-coral" : "text-cozy-cocoa"}
+            className={idx >= 5 ? "" : "text-cozy-cocoa"}
+            style={
+              idx >= 5
+                ? { color: "var(--cozy-cal-weekend, var(--cozy-coral))" }
+                : undefined
+            }
           >
             {wd}
           </span>
@@ -471,19 +479,35 @@ export const CalendarWidget = memo(function CalendarWidget() {
           const checkIn = calendarCheckIns[cell.dateKey];
           const isRestDay = cell.holidayTag === "休";
           const isMakeupWorkday = cell.holidayTag === "班";
-          const highlightCoral =
-            isRestDay ||
-            cell.labelKind === "holiday" ||
-            (cell.isWeekend && !isMakeupWorkday);
+          const isHolidayDate = isRestDay || cell.labelKind === "holiday";
+          const isRegularWeekend =
+            cell.isWeekend && !isMakeupWorkday && !isHolidayDate;
+
+          const dayColorStyle = cell.isToday
+            ? { color: "var(--cozy-cal-today-text, var(--cozy-coral))" }
+            : isHolidayDate
+              ? { color: "var(--cozy-cal-holiday, var(--cozy-coral))" }
+              : isRegularWeekend
+                ? { color: "var(--cozy-cal-weekend, var(--cozy-coral))" }
+                : undefined;
 
           const subColorClass =
             cell.labelKind === "jieqi"
-              ? "text-cozy-sky font-semibold"
+              ? "font-semibold"
               : cell.labelKind === "holiday"
-                ? "text-cozy-coral font-medium"
+                ? "font-medium"
                 : cell.labelKind === "first"
-                  ? "text-cozy-peach font-medium"
+                  ? "font-medium"
                   : "text-cozy-latte";
+
+          const subColorStyle =
+            cell.labelKind === "jieqi"
+              ? { color: "var(--cozy-cal-solar, var(--cozy-sky))" }
+              : cell.labelKind === "holiday"
+                ? { color: "var(--cozy-cal-holiday, var(--cozy-coral))" }
+                : cell.labelKind === "first"
+                  ? { color: "var(--cozy-mod-accent, var(--cozy-peach))" }
+                  : undefined;
 
           const isSelected = selectedCell?.dateKey === cell.dateKey;
 
@@ -501,18 +525,31 @@ export const CalendarWidget = memo(function CalendarWidget() {
                 .join(" · ")}
               className={`relative rounded-xl px-1 py-0.5 flex flex-col items-center justify-center transition-all border ${
                 cell.isToday
-                  ? "bg-cozy-sakura/55 ring-2 ring-cozy-peach border-cozy-peach shadow-journal-sm"
+                  ? "bg-cozy-sakura/55 shadow-journal-sm"
                   : isSelected
-                    ? "bg-cozy-star/25 border-cozy-star-stroke/70"
+                    ? "bg-cozy-beige border-cozy-star-stroke/70"
                     : "bg-cozy-paper/75 hover:bg-cozy-beige/85 border-transparent hover:border-cozy-border"
               } ${!cell.inCurrentMonth ? "opacity-60" : ""}`}
+              style={
+                cell.isToday
+                  ? {
+                      borderColor:
+                        "var(--cozy-cal-today-ring, var(--cozy-peach))",
+                      boxShadow:
+                        "0 0 0 2px var(--cozy-cal-today-ring, var(--cozy-peach))",
+                    }
+                  : undefined
+              }
             >
               {/* Holiday Rest / Workday tiny corner tag */}
               {cell.holidayTag && (
                 <span
-                  className={`absolute top-0.5 left-1 text-[9px] font-bold leading-none ${
-                    isRestDay ? "text-cozy-coral" : "text-cozy-latte"
-                  }`}
+                  className="absolute top-0.5 left-1 text-[9px] font-bold leading-none"
+                  style={{
+                    color: isRestDay
+                      ? "var(--cozy-cal-holiday, var(--cozy-coral))"
+                      : "var(--cozy-cal-workday, var(--cozy-latte))",
+                  }}
                 >
                   {cell.holidayTag}
                 </span>
@@ -527,22 +564,25 @@ export const CalendarWidget = memo(function CalendarWidget() {
                   />
                 </span>
               ) : checkIn?.note ? (
-                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-cozy-peach" />
+                <span
+                  className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+                  style={{
+                    backgroundColor: "var(--cozy-mod-accent, var(--cozy-peach))",
+                  }}
+                />
               ) : null}
 
               <span
                 className={`font-display text-sm leading-tight font-semibold ${
-                  cell.isToday
-                    ? "text-cozy-coral"
-                    : highlightCoral
-                      ? "text-cozy-coral"
-                      : "text-cozy-cocoa"
+                  dayColorStyle ? "" : "text-cozy-cocoa"
                 }`}
+                style={dayColorStyle}
               >
                 {cell.day}
               </span>
               <span
                 className={`text-[10px] leading-tight truncate max-w-full ${subColorClass}`}
+                style={subColorStyle}
               >
                 {cell.lunarLabel}
               </span>
