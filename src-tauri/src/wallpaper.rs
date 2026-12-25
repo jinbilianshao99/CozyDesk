@@ -113,7 +113,12 @@ pub fn scan_builtin_wallpapers_in_dir(dir: &Path) -> Result<Vec<BuiltinWallpaper
             detail: err.to_string(),
         })?;
         let entry_path = entry.path();
-        if !entry_path.is_file() {
+        let is_file = match entry.file_type() {
+            Ok(ft) if ft.is_symlink() => entry_path.is_file(),
+            Ok(ft) => ft.is_file(),
+            Err(_) => entry_path.is_file(),
+        };
+        if !is_file {
             continue;
         }
 
@@ -151,12 +156,12 @@ pub fn scan_builtin_wallpapers_in_dir(dir: &Path) -> Result<Vec<BuiltinWallpaper
         });
     }
 
-    items.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.wallpaper_type.cmp(&b.wallpaper_type))
-            .then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
+    items.sort_by_cached_key(|item| {
+        (
+            item.name.to_lowercase(),
+            item.wallpaper_type.clone(),
+            item.file_name.to_lowercase(),
+        )
     });
 
     Ok(items)

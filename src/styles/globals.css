@@ -48,6 +48,7 @@ body,
     0 2px 6px rgba(138, 102, 82, 0.04),
     inset 0 1px 0 rgba(255, 255, 255, 0.72);
   overflow: hidden;
+  contain: layout style;
 }
 
 .cozy-paper-card::before {
@@ -55,9 +56,10 @@ body,
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: 0.04;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' fill='%238a6652'/%3E%3C/svg%3E");
-  mix-blend-mode: multiply;
+  opacity: 0.05;
+  background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAgMAAADXB5lNAAAADFBMVEWKZlKKZlKKZlKKZlJ5EXG/AAAABHRSTlMAVar/oA4xLwAABEtJREFUeNoBQAS/+wAJUMBR3h6WDKjMpBhO5phXAOYS4Z/Zb5cBc/gotySWSwoARDF21u8UhQEIbXfQ78DhXQDbTAF/cc7vWQg0EHEOmbbgAMGYaeIYGmbg4JnwEnSiUtUAcbZM16UeiuCYOs2MbKK7lwDbKe/dKGVBz39Q1xN79+bbACahXU+8fPK9287dMN0ueu4AMJAUVx6RgvRILiPO3b+ktwDjnaqEffwna7rqRhXoZmGCAHC/ksPBYTf7gWFRP4axnFkABrO7w6BIfnzuhvsyozxvGQC8FjEx6/d1Lorfr5dy/cYzAB06y7Bkw2CKtdU3XuOTrucAx6jg5lkLJK1aboxeMjrhyQA7ELBftz4n2KOTEJUVklkEAJhhw+NLD88JGu8H3vy6nAMAJI7KhdKJyGqFxB/moFC/+QAsuHBlqD12MzL+MnjHzpkGAJRlR/pz6IvCg820yEfaviIAOmGtLk4pbVSCdVzntbb71QCOCG3HjOckiUt8CXJgfDFsAJ0g86Ikkp9TJEr4aKL/n6MANoKvey4ORxGsesbpB8rbRADcopZFcrQv8Y+VwZZomYVgAAnOt7B/2atictQvWl/sPWAAvg2uMaPhOpcBvWnrso45NwBQTt3xb56taae6j5iLtaRRAEOxH9qBHT2CK95J5KX4xeQAt6ikOeKV3vU4BWxzN844QwCAy17/GHUL9eZDFAxPUZplAOh8u9t1nPdmOEsF2hTXa+oAvOaxS5Z3r9l0ANRHjwwo0ABWrL1gP8E+BeCGFyXtINLiAPb3JCd6AuhH8CLLxdatHuwAp3GO7tp5627hTePZnz/IGQA7Al72MsGrez4gIVb3Xx/FAIGnLvK2GGGffdeWyNf/9BgAmfCjcY6MW1UpqhyVZ9vw6wDg43eqeAwfNZiiTnAcXCNxAMCp1B5fQTuWGJeHxwp+cAkADvxiFstEzJBHpmC4j42YEAATtTZ6IFM6jJp7VMYjhfGBAOwcNauuRRH7J7gYZGyk9MQABXiAdIMfz2WtG/C3U765JACOUWHlaJecBTJZgUiypfmXAKUxk2GkslKA/f7NcIoJ0LMAdCXqQ9Iy0FjL+NucvmELTwDeMTVUzWg+szUCu/G3OToqALFusd+EtFRMmvBvemIxVbAA1Gr7nsKjKqlTk6/GeljZhgBuqzDTsVvZOYOVx//BiQWkAOQrtuXFUSOAA/LUsnCDWbkAN5ANAnrBKsAWuKT+/RE/eAB88KGN7QfTmh9Pz4w8Ceh7ALBKoHclN2MPcPVO9utelaUAi+wNBmkksdj+CdltFM6WLQAYuJR8lqnC1LOi8mBBccTgAAYb/4wAii/NXmhAyZ1WRMgAh6UhvprSXpv6xJYA0ttnOABXV4dKRvwin4t68dSVYeP1AMRURnIf11mx9B0cDT43420ALkA24eut9urR0eHB8Jg+HwAZFJEu9Aql8nCiv28yNbiYf7IRAQXzYJoAAAAASUVORK5CYII=");
+  background-repeat: repeat;
+  background-size: 64px 64px;
 }
 
 .cozy-paper-pill {

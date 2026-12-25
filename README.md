@@ -1,4 +1,4 @@
-# CozyDesk（暖系手账桌面） v0.5.1
+# CozyDesk（暖系手账桌面） v0.5.2
 
 常驻 Windows 桌面底层的“奶油粉棕手绘手账风”桌面效率与动态壁纸应用（基于 Tauri v2 + Rust Win32 API + React 18）。
 
@@ -41,8 +41,8 @@ npm run tauri build
 ```
 
 打包产物位于：
-- NSIS 安装包：`src-tauri/target/release/bundle/nsis/CozyDesk_0.5.1_x64-setup.exe`
-- MSI 安装包：`src-tauri/target/release/bundle/msi/CozyDesk_0.5.1_x64_zh-CN.msi`
+- NSIS 安装包：`src-tauri/target/release/bundle/nsis/CozyDesk_0.5.2_x64-setup.exe`
+- MSI 安装包：`src-tauri/target/release/bundle/msi/CozyDesk_0.5.2_x64_zh-CN.msi`
 - 绿色免安装主程序：`src-tauri/target/release/cozydesk.exe`
 
 **打包注意事项**：

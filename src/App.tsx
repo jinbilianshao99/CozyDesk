@@ -1,7 +1,6 @@
-import { useEffect, useRef } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { DailyQuoteSticker } from "./components/DailyQuoteSticker";
 import { ModeIndicatorBar } from "./components/ModeIndicatorBar";
-import { SettingsModal } from "./components/SettingsModal";
 import { WallpaperCanvas } from "./components/WallpaperCanvas";
 import { WallpaperLayer } from "./components/WallpaperLayer";
 import { WidgetCanvas } from "./components/WidgetCanvas";
@@ -13,7 +12,27 @@ import {
 import { useDesktopStore } from "./stores/desktopStore";
 import { useJournalStore } from "./stores/journalStore";
 
+const LazySettingsModal = lazy(() =>
+  import("./components/SettingsModal").then((m) => ({
+    default: m.SettingsModal,
+  })),
+);
+
+const INTERACTIVE_SELECTOR = '[data-cozy-interactive="true"]';
 const INTERACTIVE_PADDING_PX = 4;
+const GOOGLE_FONTS_LINK_ID = "cozydesk-google-fonts";
+const GOOGLE_FONTS_URL =
+  "https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&family=Quicksand:wght@400;500;600;700&display=swap";
+
+function nodeAffectsInteractive(
+  node: Node,
+  observed: Set<HTMLElement>,
+): boolean {
+  if (!(node instanceof HTMLElement)) return false;
+  if (observed.has(node)) return true;
+  if (node.matches(INTERACTIVE_SELECTOR)) return true;
+  return node.querySelector(INTERACTIVE_SELECTOR) !== null;
+}
 
 export default function App() {
   const initSync = useDesktopStore((state) => state.initSync);
@@ -29,13 +48,32 @@ export default function App() {
   const isTauri = useDesktopStore((state) => state.isTauri);
   const hydrate = useJournalStore((state) => state.hydrate);
   const hydrated = useJournalStore((state) => state.hydrated);
-  const wallpaper = useJournalStore((state) => state.wallpaper);
-  const layouts = useJournalStore((state) => state.layouts);
-  const quoteHidden = useJournalStore((state) => state.quote.hidden);
+  const wallpaperMode = useJournalStore((state) => state.wallpaper.mode);
   const flushSave = useJournalStore((state) => state.flushSave);
 
+  const [hasOpenedSettings, setHasOpenedSettings] = useState(settingsOpen);
   const prevLockedRef = useRef(layoutLocked);
   const lastRegionsKeyRef = useRef<string>("");
+
+  useEffect(() => {
+    if (settingsOpen) {
+      setHasOpenedSettings(true);
+    }
+  }, [settingsOpen]);
+
+  // Inject Google Fonts asynchronously after mount so startup paint never blocks on CDN.
+  useEffect(() => {
+    if (document.getElementById(GOOGLE_FONTS_LINK_ID)) return;
+    const link = document.createElement("link");
+    link.id = GOOGLE_FONTS_LINK_ID;
+    link.rel = "stylesheet";
+    link.media = "print";
+    link.href = GOOGLE_FONTS_URL;
+    link.onload = () => {
+      link.media = "all";
+    };
+    document.head.appendChild(link);
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -76,13 +114,24 @@ export default function App() {
     prevLockedRef.current = layoutLocked;
   }, [layoutLocked, flushSave]);
 
-  // Sync wallpaper settings to the dedicated WorkerW `wallpaper` window via Tauri event.
+  // Sync wallpaper settings imperatively to the dedicated `wallpaper` window via Tauri event
+  // so App itself never re-renders when wallpaper sliders/options change.
   useEffect(() => {
     if (!hydrated || !isTauri) return;
-    void syncNativeWallpaperState(wallpaper).catch(() => {
-      // Ignore transient IPC errors during startup/teardown.
+
+    const pushWallpaper = (wallpaper: ReturnType<typeof useJournalStore.getState>["wallpaper"]) => {
+      void syncNativeWallpaperState(wallpaper).catch(() => {
+        // Ignore transient IPC errors during startup/teardown.
+      });
+    };
+
+    pushWallpaper(useJournalStore.getState().wallpaper);
+    return useJournalStore.subscribe((state, prevState) => {
+      if (state.wallpaper !== prevState.wallpaper) {
+        pushWallpaper(state.wallpaper);
+      }
     });
-  }, [hydrated, isTauri, wallpaper]);
+  }, [hydrated, isTauri]);
 
   // Report interactive widget bounding rects so Rust can dynamically pass clicks through
   // empty transparent desktop areas (allowing desktop icons on the left to remain clickable).
@@ -90,48 +139,54 @@ export default function App() {
     if (!isTauri) return;
 
     const fullInteractive = !layoutLocked || settingsOpen;
+    if (fullInteractive) {
+      const key = "1|";
+      if (key !== lastRegionsKeyRef.current) {
+        lastRegionsKeyRef.current = key;
+        void setNativeInteractiveRegions(true, []).catch(() => {
+          // Ignore transient IPC errors during teardown.
+        });
+      }
+      return;
+    }
+
     let rafId = 0;
+    const observedNodes = new Set<HTMLElement>();
 
     const reportRegions = () => {
       rafId = 0;
       const dpr = window.devicePixelRatio || 1;
       const regions: InteractiveRect[] = [];
 
-      if (!fullInteractive) {
-        const nodes = document.querySelectorAll<HTMLElement>(
-          '[data-cozy-interactive="true"]',
+      const nodes = document.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR);
+      for (const el of nodes) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const x = Math.max(
+          0,
+          Math.floor((rect.left - INTERACTIVE_PADDING_PX) * dpr),
         );
-        for (const el of nodes) {
-          const rect = el.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) continue;
-          const x = Math.max(
-            0,
-            Math.floor((rect.left - INTERACTIVE_PADDING_PX) * dpr),
-          );
-          const y = Math.max(
-            0,
-            Math.floor((rect.top - INTERACTIVE_PADDING_PX) * dpr),
-          );
-          const right = Math.ceil((rect.right + INTERACTIVE_PADDING_PX) * dpr);
-          const bottom = Math.ceil(
-            (rect.bottom + INTERACTIVE_PADDING_PX) * dpr,
-          );
-          regions.push({
-            x,
-            y,
-            width: Math.max(1, right - x),
-            height: Math.max(1, bottom - y),
-          });
-        }
+        const y = Math.max(
+          0,
+          Math.floor((rect.top - INTERACTIVE_PADDING_PX) * dpr),
+        );
+        const right = Math.ceil((rect.right + INTERACTIVE_PADDING_PX) * dpr);
+        const bottom = Math.ceil((rect.bottom + INTERACTIVE_PADDING_PX) * dpr);
+        regions.push({
+          x,
+          y,
+          width: Math.max(1, right - x),
+          height: Math.max(1, bottom - y),
+        });
       }
 
-      const key = `${fullInteractive ? "1" : "0"}|${regions
+      const key = `0|${regions
         .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
         .join(";")}`;
       if (key === lastRegionsKeyRef.current) return;
       lastRegionsKeyRef.current = key;
 
-      void setNativeInteractiveRegions(fullInteractive, regions).catch(() => {
+      void setNativeInteractiveRegions(false, regions).catch(() => {
         // Ignore transient IPC errors during teardown.
       });
     };
@@ -143,26 +198,62 @@ export default function App() {
     };
 
     const resizeObserver = new ResizeObserver(scheduleReport);
-    const observeTargets = () => {
-      resizeObserver.disconnect();
-      const nodes = document.querySelectorAll<HTMLElement>(
-        '[data-cozy-interactive="true"]',
+    const syncObservedTargets = () => {
+      const current = new Set(
+        document.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR),
       );
-      for (const el of nodes) {
-        resizeObserver.observe(el);
+      for (const el of observedNodes) {
+        if (!current.has(el)) {
+          resizeObserver.unobserve(el);
+          observedNodes.delete(el);
+        }
+      }
+      for (const el of current) {
+        if (!observedNodes.has(el)) {
+          resizeObserver.observe(el);
+          observedNodes.add(el);
+        }
       }
     };
 
-    observeTargets();
+    syncObservedTargets();
     scheduleReport();
 
-    const mutationObserver = new MutationObserver(() => {
-      observeTargets();
+    const mutationObserver = new MutationObserver((records) => {
+      let relevant = false;
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (nodeAffectsInteractive(node, observedNodes)) {
+            relevant = true;
+            break;
+          }
+        }
+        if (relevant) break;
+        for (const node of record.removedNodes) {
+          if (nodeAffectsInteractive(node, observedNodes)) {
+            relevant = true;
+            break;
+          }
+        }
+        if (relevant) break;
+      }
+      if (!relevant) return;
+      syncObservedTargets();
       scheduleReport();
     });
     mutationObserver.observe(document.body, {
       childList: true,
       subtree: true,
+    });
+
+    const unsubscribeJournal = useJournalStore.subscribe((state, prevState) => {
+      if (
+        state.layouts !== prevState.layouts ||
+        state.quote.hidden !== prevState.quote.hidden
+      ) {
+        syncObservedTargets();
+        scheduleReport();
+      }
     });
 
     window.addEventListener("resize", scheduleReport);
@@ -171,13 +262,14 @@ export default function App() {
       if (rafId) window.cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       mutationObserver.disconnect();
+      unsubscribeJournal();
       window.removeEventListener("resize", scheduleReport);
     };
-  }, [isTauri, layouts, layoutLocked, settingsOpen, quoteHidden]);
+  }, [isTauri, layoutLocked, settingsOpen]);
 
   const showFallbackWallpaper = !wallpaperBehindIcons && !clickThrough;
   const showMainCanvas =
-    !wallpaperBehindIcons || wallpaper.mode === "transparent";
+    !wallpaperBehindIcons || wallpaperMode === "transparent";
 
   return (
     <div className="relative w-screen h-screen bg-transparent overflow-hidden">
@@ -186,7 +278,11 @@ export default function App() {
       <DailyQuoteSticker />
       <ModeIndicatorBar />
       <WidgetCanvas />
-      <SettingsModal />
+      {hasOpenedSettings && (
+        <Suspense fallback={null}>
+          <LazySettingsModal />
+        </Suspense>
+      )}
     </div>
   );
 }

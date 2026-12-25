@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
@@ -77,7 +77,7 @@ const BUILTIN_FILTER_TABS: ReadonlyArray<{ id: BuiltinFilter; label: string }> =
     { id: "video", label: "动态" },
   ];
 
-function BuiltinWallpaperCard({
+const BuiltinWallpaperCard = memo(function BuiltinWallpaperCard({
   item,
   selected,
   posterUrl,
@@ -89,10 +89,13 @@ function BuiltinWallpaperCard({
   onSelect: (item: BuiltinWallpaper) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [hovered, setHovered] = useState(false);
   const src = useMemo(() => toAssetUrl(item.path), [item.path]);
+  const hasPoster = item.type === "video" && Boolean(posterUrl);
 
   const handleMouseEnter = () => {
-    if (item.type !== "video") return;
+    setHovered(true);
+    if (item.type !== "video" || hasPoster) return;
     const el = videoRef.current;
     if (!el) return;
     void el.play().catch(() => {
@@ -101,7 +104,8 @@ function BuiltinWallpaperCard({
   };
 
   const handleMouseLeave = () => {
-    if (item.type !== "video") return;
+    setHovered(false);
+    if (item.type !== "video" || hasPoster) return;
     const el = videoRef.current;
     if (!el) return;
     el.pause();
@@ -126,21 +130,34 @@ function BuiltinWallpaperCard({
     >
       <div className="relative aspect-video w-full overflow-hidden bg-cozy-beige">
         {item.type === "video" ? (
-          <video
-            ref={videoRef}
-            src={src}
-            poster={posterUrl}
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            className="w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-[1.03]"
-          />
+          hasPoster && !hovered ? (
+            <img
+              src={posterUrl}
+              alt={item.name}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              className="w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-[1.03]"
+            />
+          ) : (
+            <video
+              ref={videoRef}
+              src={src}
+              poster={posterUrl}
+              autoPlay={hasPoster && hovered}
+              muted
+              loop
+              playsInline
+              preload={hasPoster ? "auto" : "metadata"}
+              className="w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-[1.03]"
+            />
+          )
         ) : (
           <img
             src={src}
             alt={item.name}
             loading="lazy"
+            decoding="async"
             draggable={false}
             className="w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-[1.04]"
           />
@@ -176,11 +193,9 @@ function BuiltinWallpaperCard({
       </div>
     </button>
   );
-}
+});
 
-export function SettingsModal() {
-  const settingsOpen = useDesktopStore((state) => state.settingsOpen);
-  const setSettingsOpen = useDesktopStore((state) => state.setSettingsOpen);
+function SettingsModalContent({ onClose }: { onClose: () => void }) {
   const particlesEnabled = useDesktopStore((state) => state.particlesEnabled);
   const isFullscreenPaused = useDesktopStore(
     (state) => state.isFullscreenPaused,
@@ -222,9 +237,8 @@ export function SettingsModal() {
   } | null>(null);
 
   useEffect(() => {
-    if (!settingsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSettingsOpen(false);
+      if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
 
@@ -236,7 +250,7 @@ export function SettingsModal() {
     }
 
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [settingsOpen, setSettingsOpen, isTauri, refreshBuiltinWallpapers]);
+  }, [onClose, isTauri, refreshBuiltinWallpapers]);
 
   const staticPosterMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -306,41 +320,45 @@ export function SettingsModal() {
     }
   };
 
-  const handleSelectBuiltin = async (item: BuiltinWallpaper) => {
-    setFeedback(null);
-    updateWallpaper({
-      mode: "builtin",
-      builtinId: item.id,
-      builtinPath: item.path,
-      builtinName: item.name,
-      builtinType: item.type,
-      builtinCanSyncSystem: item.canSyncSystem,
-    });
-    if (
-      item.type === "static" &&
-      item.canSyncSystem &&
-      wallpaper.syncSystemWallpaper
-    ) {
-      try {
-        await syncNativeSystemWallpaper(item.path);
+  const syncSystemWallpaper = wallpaper.syncSystemWallpaper;
+  const handleSelectBuiltin = useCallback(
+    async (item: BuiltinWallpaper) => {
+      setFeedback(null);
+      updateWallpaper({
+        mode: "builtin",
+        builtinId: item.id,
+        builtinPath: item.path,
+        builtinName: item.name,
+        builtinType: item.type,
+        builtinCanSyncSystem: item.canSyncSystem,
+      });
+      if (
+        item.type === "static" &&
+        item.canSyncSystem &&
+        syncSystemWallpaper
+      ) {
+        try {
+          await syncNativeSystemWallpaper(item.path);
+          setFeedback({
+            kind: "ok",
+            text: `已切换内置壁纸「${item.name}」并同步系统壁纸`,
+          });
+        } catch (error) {
+          setFeedback({
+            kind: "err",
+            text: `已切换内置壁纸，但同步系统壁纸失败：${String(error)}`,
+          });
+        }
+      } else {
         setFeedback({
           kind: "ok",
-          text: `已切换内置壁纸「${item.name}」并同步系统壁纸`,
-        });
-      } catch (error) {
-        setFeedback({
-          kind: "err",
-          text: `已切换内置壁纸，但同步系统壁纸失败：${String(error)}`,
+          text: `已切换内置${item.type === "video" ? "动态" : "静态"}壁纸「${item.name}」`,
         });
       }
-    } else {
-      setFeedback({
-        kind: "ok",
-        text: `已切换内置${item.type === "video" ? "动态" : "静态"}壁纸「${item.name}」`,
-      });
-    }
-    recordInteraction(`设置：切换内置壁纸「${item.name}」`);
-  };
+      recordInteraction(`设置：切换内置壁纸「${item.name}」`);
+    },
+    [updateWallpaper, syncSystemWallpaper, recordInteraction],
+  );
 
   const handleSyncSystemNow = async () => {
     if (!activeSyncPath) return;
@@ -413,48 +431,46 @@ export function SettingsModal() {
   };
 
   return (
-    <AnimatePresence>
-      {settingsOpen && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
-          onClick={() => setSettingsOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cozy-cocoa/25 backdrop-blur-[3px]"
-        >
-          <motion.div
-            initial={{ opacity: 0, y: 12, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.97 }}
-            transition={{ type: "spring", stiffness: 320, damping: 26 }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[640px] max-h-[88vh] overflow-y-auto rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-border shadow-journal p-5 flex flex-col gap-4"
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-cozy-border/80 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-cozy-sakura/80 border border-cozy-border flex items-center justify-center">
-                  <Palette className="w-4 h-4 text-cozy-coral" />
-                </div>
-                <div>
-                  <h2 className="font-display text-base font-semibold text-cozy-cocoa">
-                    壁纸与外观设置
-                  </h2>
-                  <p className="text-[11px] text-cozy-latte">
-                    主题壁纸、氛围粒子、小组件开关、开机自启与备份
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(false)}
-                aria-label="关闭设置"
-                className="w-7 h-7 rounded-full hover:bg-cozy-beige flex items-center justify-center text-cozy-latte"
-              >
-                <X className="w-4 h-4" />
-              </button>
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cozy-cocoa/25 backdrop-blur-[3px]"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 12, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 8, scale: 0.97 }}
+        transition={{ type: "spring", stiffness: 320, damping: 26 }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[640px] max-h-[88vh] overflow-y-auto rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-border shadow-journal p-5 flex flex-col gap-4"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-cozy-border/80 pb-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-cozy-sakura/80 border border-cozy-border flex items-center justify-center">
+              <Palette className="w-4 h-4 text-cozy-coral" />
             </div>
+            <div>
+              <h2 className="font-display text-base font-semibold text-cozy-cocoa">
+                壁纸与外观设置
+              </h2>
+              <p className="text-[11px] text-cozy-latte">
+                主题壁纸、氛围粒子、小组件开关、开机自启与备份
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭设置"
+            className="w-7 h-7 rounded-full hover:bg-cozy-beige flex items-center justify-center text-cozy-latte"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
             {feedback && (
               <div
@@ -612,7 +628,7 @@ export function SettingsModal() {
                               ? staticPosterMap.get(item.name)
                               : undefined
                           }
-                          onSelect={(picked) => void handleSelectBuiltin(picked)}
+                          onSelect={handleSelectBuiltin}
                         />
                       );
                     })}
@@ -910,9 +926,19 @@ export function SettingsModal() {
                 </div>
               </div>
             </section>
-          </motion.div>
-        </motion.div>
-      )}
+      </motion.div>
+    </motion.div>
+  );
+}
+
+export function SettingsModal() {
+  const settingsOpen = useDesktopStore((state) => state.settingsOpen);
+  const setSettingsOpen = useDesktopStore((state) => state.setSettingsOpen);
+  const handleClose = useCallback(() => setSettingsOpen(false), [setSettingsOpen]);
+
+  return (
+    <AnimatePresence>
+      {settingsOpen && <SettingsModalContent onClose={handleClose} />}
     </AnimatePresence>
   );
 }

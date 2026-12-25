@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CalendarHeart, Plus, Trash2, X } from "lucide-react";
 import { JournalCard } from "../JournalCard";
@@ -28,10 +28,8 @@ const DOT_MAP: Record<PlanDotColor, string> = {
   yellow: "bg-cozy-star",
 };
 
-function computeDaysRemaining(dateKey: string): number {
+function computeDaysRemaining(dateKey: string, todayUtc: number): number {
   const [y, m, d] = dateKey.split("-").map(Number);
-  const now = new Date();
-  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const targetUtc = Date.UTC(y, m - 1, d);
   return Math.round((targetUtc - todayUtc) / 86_400_000);
 }
@@ -45,6 +43,76 @@ function defaultFutureDate(): string {
   return `${y}-${m}-${day}`;
 }
 
+const CountdownAddForm = memo(function CountdownAddForm({
+  onAdd,
+}: {
+  onAdd: (title: string, targetDate: string, color: PlanDotColor) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [targetDate, setTargetDate] = useState(defaultFutureDate);
+  const [color, setColor] = useState<PlanDotColor>("pink");
+
+  const handleAdd = () => {
+    const trimmed = title.trim();
+    if (!trimmed || !targetDate) return;
+    onAdd(trimmed, targetDate, color);
+    setTitle("");
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, height: 0 }}
+      animate={{ opacity: 1, height: "auto" }}
+      exit={{ opacity: 0, height: 0 }}
+      className="overflow-hidden shrink-0"
+    >
+      <div className="p-2 rounded-xl bg-cozy-beige/70 border border-dashed border-cozy-peach/65 flex flex-col gap-1.5 mb-1">
+        <input
+          type="text"
+          maxLength={16}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") handleAdd();
+          }}
+          placeholder="目标名称（如放假、生日）"
+          className="w-full rounded-lg bg-cozy-paper border border-cozy-border px-2 py-1 text-xs text-cozy-cocoa focus:outline-none focus:border-cozy-peach select-text"
+        />
+        <div className="flex items-center gap-1.5">
+          <input
+            type="date"
+            value={targetDate}
+            onChange={(e) => setTargetDate(e.target.value)}
+            className="flex-1 min-w-0 rounded-lg bg-cozy-paper border border-cozy-border px-2 py-1 text-[11px] text-cozy-cocoa focus:outline-none focus:border-cozy-peach"
+          />
+          <button
+            type="button"
+            onClick={handleAdd}
+            className="px-2.5 py-1 rounded-lg bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[11px] font-semibold shrink-0"
+          >
+            保存
+          </button>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {COLOR_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setColor(opt.id)}
+              title={opt.label}
+              className={`w-3.5 h-3.5 rounded-full ${opt.dotClass} border ${
+                color === opt.id
+                  ? "border-cozy-cocoa scale-125"
+                  : "border-cozy-paper"
+              }`}
+            />
+          ))}
+        </div>
+      </div>
+    </motion.div>
+  );
+});
+
 export const CountdownWidget = memo(function CountdownWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
@@ -53,14 +121,20 @@ export const CountdownWidget = memo(function CountdownWidget() {
   const deleteCountdown = useJournalStore((state) => state.deleteCountdown);
 
   const [isAdding, setIsAdding] = useState(false);
-  const [title, setTitle] = useState("");
-  const [targetDate, setTargetDate] = useState(defaultFutureDate);
-  const [color, setColor] = useState<PlanDotColor>("pink");
   const [pinnedId, setPinnedId] = useState<string | null>(null);
 
   const enriched = useMemo(() => {
+    const now = new Date();
+    const todayUtc = Date.UTC(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    );
     return countdowns
-      .map((item) => ({ ...item, days: computeDaysRemaining(item.targetDate) }))
+      .map((item) => ({
+        ...item,
+        days: computeDaysRemaining(item.targetDate, todayUtc),
+      }))
       .sort((a, b) => {
         // Upcoming dates first (nearest to farthest), past dates after.
         const aFuture = a.days >= 0;
@@ -73,13 +147,14 @@ export const CountdownWidget = memo(function CountdownWidget() {
   const hero =
     enriched.find((item) => item.id === pinnedId) ?? enriched[0] ?? null;
 
-  const handleAdd = () => {
-    if (!title.trim() || !targetDate) return;
-    addCountdown(title, targetDate, color);
-    setTitle("");
-    setIsAdding(false);
-    recordInteraction("倒数日：添加目标日期");
-  };
+  const handleAdd = useCallback(
+    (title: string, targetDate: string, color: PlanDotColor) => {
+      addCountdown(title, targetDate, color);
+      setIsAdding(false);
+      recordInteraction("倒数日：添加目标日期");
+    },
+    [addCountdown, recordInteraction],
+  );
 
   return (
     <JournalCard
@@ -101,58 +176,7 @@ export const CountdownWidget = memo(function CountdownWidget() {
     >
       {/* Inline add form */}
       <AnimatePresence initial={false}>
-        {isAdding && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            className="overflow-hidden shrink-0"
-          >
-            <div className="p-2 rounded-xl bg-cozy-beige/70 border border-dashed border-cozy-peach/65 flex flex-col gap-1.5 mb-1">
-              <input
-                type="text"
-                maxLength={16}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAdd();
-                }}
-                placeholder="目标名称（如放假、生日）"
-                className="w-full rounded-lg bg-cozy-paper border border-cozy-border px-2 py-1 text-xs text-cozy-cocoa focus:outline-none focus:border-cozy-peach select-text"
-              />
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="date"
-                  value={targetDate}
-                  onChange={(e) => setTargetDate(e.target.value)}
-                  className="flex-1 min-w-0 rounded-lg bg-cozy-paper border border-cozy-border px-2 py-1 text-[11px] text-cozy-cocoa focus:outline-none focus:border-cozy-peach"
-                />
-                <button
-                  type="button"
-                  onClick={handleAdd}
-                  className="px-2.5 py-1 rounded-lg bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[11px] font-semibold shrink-0"
-                >
-                  保存
-                </button>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {COLOR_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setColor(opt.id)}
-                    title={opt.label}
-                    className={`w-3.5 h-3.5 rounded-full ${opt.dotClass} border ${
-                      color === opt.id
-                        ? "border-cozy-cocoa scale-125"
-                        : "border-cozy-paper"
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-          </motion.div>
-        )}
+        {isAdding && <CountdownAddForm onAdd={handleAdd} />}
       </AnimatePresence>
 
       {/* Tear-off Hero Calendar Sheet */}

@@ -1,5 +1,26 @@
 import { create } from "zustand";
 import { loadStoreData, saveStoreData } from "../lib/desktopBridge";
+import {
+  clampDimOverlay,
+  createDefaultWallpaperSettings,
+  isSameWallpaper,
+  normalizeWallpaper,
+  type BuiltinWallpaperType,
+  type ParticleStyle,
+  type WallpaperMode,
+  type WallpaperPresetId,
+  type WallpaperSettings,
+} from "../lib/wallpaperTypes";
+
+export {
+  createDefaultWallpaperSettings,
+  normalizeWallpaper,
+  type BuiltinWallpaperType,
+  type ParticleStyle,
+  type WallpaperMode,
+  type WallpaperPresetId,
+  type WallpaperSettings,
+};
 
 export type StickerStampId = "heart" | "star" | "cake" | "snowflake" | "flower";
 
@@ -53,32 +74,6 @@ export interface WidgetLayout {
   h: number;
   opacity: number; // 0.35..=1
   visible: boolean;
-}
-
-export type WallpaperMode = "transparent" | "preset" | "builtin" | "custom";
-export type BuiltinWallpaperType = "static" | "video";
-export type WallpaperPresetId =
-  | "warm-winter"
-  | "spring-sakura"
-  | "starry-latte";
-export type ParticleStyle = "snow" | "stardust" | "petals";
-
-export interface WallpaperSettings {
-  mode: WallpaperMode;
-  presetId: WallpaperPresetId;
-  builtinId: string | null;
-  builtinPath: string | null;
-  builtinName: string | null;
-  builtinType: BuiltinWallpaperType | null;
-  builtinCanSyncSystem: boolean;
-  customPath: string | null;
-  customFileName: string | null;
-  customKind: "image" | "video" | null;
-  customCanSyncSystem: boolean;
-  syncSystemWallpaper: boolean;
-  pauseOnFullscreen: boolean;
-  dimOverlay: number; // 0..=0.45 warm cream veil for readability
-  particleStyle: ParticleStyle;
 }
 
 export interface QuoteSettings {
@@ -175,22 +170,6 @@ const VALID_MEMO_THEMES: ReadonlySet<string> = new Set([
   "sakura",
   "mint",
 ]);
-const VALID_WALLPAPER_MODES: ReadonlySet<string> = new Set([
-  "transparent",
-  "preset",
-  "builtin",
-  "custom",
-]);
-const VALID_PRESETS: ReadonlySet<string> = new Set([
-  "warm-winter",
-  "spring-sakura",
-  "starry-latte",
-]);
-const VALID_PARTICLE_STYLES: ReadonlySet<string> = new Set([
-  "snow",
-  "stardust",
-  "petals",
-]);
 
 function snapToGrid(value: number): number {
   return Math.round(value / GRID_SNAP) * GRID_SNAP;
@@ -199,11 +178,6 @@ function snapToGrid(value: number): number {
 function clampOpacity(value: number): number {
   if (!Number.isFinite(value)) return 1;
   return Math.max(0.35, Math.min(1, Math.round(value * 100) / 100));
-}
-
-function clampDimOverlay(value: number): number {
-  if (!Number.isFinite(value)) return 0.08;
-  return Math.max(0, Math.min(0.45, Math.round(value * 100) / 100));
 }
 
 function clampMinutes(value: number, fallback: number): number {
@@ -323,26 +297,6 @@ export function computeDefaultLayouts(
       opacity: 1,
       visible: false,
     },
-  };
-}
-
-export function createDefaultWallpaperSettings(): WallpaperSettings {
-  return {
-    mode: "preset",
-    presetId: "warm-winter",
-    builtinId: null,
-    builtinPath: null,
-    builtinName: null,
-    builtinType: null,
-    builtinCanSyncSystem: false,
-    customPath: null,
-    customFileName: null,
-    customKind: null,
-    customCanSyncSystem: false,
-    syncSystemWallpaper: false,
-    pauseOnFullscreen: true,
-    dimOverlay: 0.08,
-    particleStyle: "snow",
   };
 }
 
@@ -478,79 +432,6 @@ function normalizeLayoutMap(raw: unknown): Record<WidgetId, WidgetLayout> | null
   }
 
   return validCount > 0 ? result : null;
-}
-
-export function normalizeWallpaper(raw: unknown): WallpaperSettings {
-  const defaults = createDefaultWallpaperSettings();
-  if (!raw || typeof raw !== "object") return defaults;
-  const obj = raw as Record<string, unknown>;
-  const builtinId =
-    typeof obj.builtinId === "string" && obj.builtinId.length > 0
-      ? obj.builtinId
-      : null;
-  const builtinPath =
-    typeof obj.builtinPath === "string" && obj.builtinPath.length > 0
-      ? obj.builtinPath
-      : null;
-  const builtinName =
-    typeof obj.builtinName === "string" && obj.builtinName.length > 0
-      ? obj.builtinName
-      : null;
-  const builtinType: BuiltinWallpaperType | null =
-    obj.builtinType === "static" || obj.builtinType === "video"
-      ? obj.builtinType
-      : null;
-  const customKind =
-    obj.customKind === "image" || obj.customKind === "video"
-      ? obj.customKind
-      : null;
-  const customPath =
-    typeof obj.customPath === "string" && obj.customPath.length > 0
-      ? obj.customPath
-      : null;
-  const mode =
-    typeof obj.mode === "string" && VALID_WALLPAPER_MODES.has(obj.mode)
-      ? (obj.mode as WallpaperMode)
-      : defaults.mode;
-
-  const resolvedMode: WallpaperMode =
-    mode === "custom" && !customPath
-      ? "preset"
-      : mode === "builtin" && !builtinPath && !builtinId
-        ? "preset"
-        : mode;
-
-  return {
-    mode: resolvedMode,
-    presetId:
-      typeof obj.presetId === "string" && VALID_PRESETS.has(obj.presetId)
-        ? (obj.presetId as WallpaperPresetId)
-        : defaults.presetId,
-    builtinId,
-    builtinPath,
-    builtinName,
-    builtinType,
-    builtinCanSyncSystem: Boolean(obj.builtinCanSyncSystem),
-    customPath,
-    customFileName:
-      typeof obj.customFileName === "string" ? obj.customFileName : null,
-    customKind,
-    customCanSyncSystem: Boolean(obj.customCanSyncSystem),
-    syncSystemWallpaper: Boolean(obj.syncSystemWallpaper),
-    pauseOnFullscreen:
-      typeof obj.pauseOnFullscreen === "boolean"
-        ? obj.pauseOnFullscreen
-        : true,
-    dimOverlay:
-      typeof obj.dimOverlay === "number"
-        ? clampDimOverlay(obj.dimOverlay)
-        : defaults.dimOverlay,
-    particleStyle:
-      typeof obj.particleStyle === "string" &&
-      VALID_PARTICLE_STYLES.has(obj.particleStyle)
-        ? (obj.particleStyle as ParticleStyle)
-        : defaults.particleStyle,
-  };
 }
 
 function normalizeQuote(raw: unknown): QuoteSettings {
@@ -715,6 +596,9 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let hasPendingWrite = false;
+let isPersisting = false;
+let needsAnotherPersist = false;
+let activePersistPromise: Promise<void> | null = null;
 
 interface JournalStore extends JournalStoreData {
   hydrated: boolean;
@@ -786,19 +670,46 @@ function pickData(state: JournalStore): JournalStoreData {
 const initialDefaults = createDefaultData();
 
 export const useJournalStore = create<JournalStore>((set, get) => {
-  const persistNow = async () => {
+  const persistNow = async (): Promise<void> => {
     if (!get().hydrated) return;
-    hasPendingWrite = false;
-    set({ saveStatus: "saving", saveError: null });
-    try {
-      await saveStoreData(pickData(get()));
-      set({ saveStatus: "saved", lastSavedAt: Date.now(), saveError: null });
-    } catch (error) {
-      set({
-        saveStatus: "error",
-        saveError: `保存失败：${String(error)}`,
-      });
+    if (isPersisting) {
+      needsAnotherPersist = true;
+      await activePersistPromise;
+      return;
     }
+
+    isPersisting = true;
+    const run = (async () => {
+      try {
+        do {
+          needsAnotherPersist = false;
+          hasPendingWrite = false;
+          const current = get();
+          if (current.saveStatus !== "saving" || current.saveError !== null) {
+            set({ saveStatus: "saving", saveError: null });
+          }
+          try {
+            await saveStoreData(pickData(get()));
+            set({
+              saveStatus: "saved",
+              lastSavedAt: Date.now(),
+              saveError: null,
+            });
+          } catch (error) {
+            set({
+              saveStatus: "error",
+              saveError: `保存失败：${String(error)}`,
+            });
+          }
+        } while (needsAnotherPersist && get().hydrated);
+      } finally {
+        isPersisting = false;
+        activePersistPromise = null;
+      }
+    })();
+
+    activePersistPromise = run;
+    await run;
   };
 
   const scheduleSave = () => {
@@ -806,7 +717,10 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     if (saveTimer !== null) {
       clearTimeout(saveTimer);
     }
-    set({ saveStatus: "saving", saveError: null });
+    const current = get();
+    if (current.saveStatus !== "saving" || current.saveError !== null) {
+      set({ saveStatus: "saving", saveError: null });
+    }
     saveTimer = setTimeout(() => {
       saveTimer = null;
       void persistNow();
@@ -926,6 +840,8 @@ export const useJournalStore = create<JournalStore>((set, get) => {
 
     setPlanStars: (id, stars) => {
       const nextStars = clampStars(stars);
+      const target = get().plans.find((item) => item.id === id);
+      if (!target || target.stars === nextStars) return;
       set((state) => ({
         plans: state.plans.map((item) =>
           item.id === id ? { ...item, stars: nextStars } : item,
@@ -1015,10 +931,11 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     setActiveMemoId: (id) => {
-      set((state) => {
-        if (!state.memos.some((m) => m.id === id)) return state;
-        return { activeMemoId: id };
-      });
+      const state = get();
+      if (state.activeMemoId === id || !state.memos.some((m) => m.id === id)) {
+        return;
+      }
+      set({ activeMemoId: id });
       scheduleSave();
     },
 
@@ -1028,6 +945,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     updateWidgetLayout: (id, patch) => {
+      let changed = false;
       set((state) => {
         const base =
           state.layouts ??
@@ -1054,9 +972,23 @@ export const useJournalStore = create<JournalStore>((set, get) => {
           visible:
             patch.visible !== undefined ? patch.visible : current.visible,
         };
+        if (
+          state.layouts !== null &&
+          next.x === current.x &&
+          next.y === current.y &&
+          next.w === current.w &&
+          next.h === current.h &&
+          next.opacity === current.opacity &&
+          next.visible === current.visible
+        ) {
+          return state;
+        }
+        changed = true;
         return { layouts: { ...base, [id]: next } };
       });
-      scheduleSave();
+      if (changed) {
+        scheduleSave();
+      }
     },
 
     resetLayouts: (viewportW, viewportH) => {
@@ -1065,36 +997,56 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     updateWallpaper: (patch) => {
-      set((state) => ({
-        wallpaper: {
+      let changed = false;
+      set((state) => {
+        const next: WallpaperSettings = {
           ...state.wallpaper,
           ...patch,
           dimOverlay:
             patch.dimOverlay !== undefined
               ? clampDimOverlay(patch.dimOverlay)
               : state.wallpaper.dimOverlay,
-        },
-      }));
-      scheduleSave();
+        };
+        if (isSameWallpaper(state.wallpaper, next)) {
+          return state;
+        }
+        changed = true;
+        return { wallpaper: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
     },
 
     updateQuote: (patch) => {
-      set((state) => ({
-        quote: {
+      let changed = false;
+      set((state) => {
+        const next: QuoteSettings = {
           ...state.quote,
           ...patch,
           customText:
             patch.customText !== undefined
               ? patch.customText?.trim() || null
               : state.quote.customText,
-        },
-      }));
-      scheduleSave();
+        };
+        if (
+          next.customText === state.quote.customText &&
+          next.hidden === state.quote.hidden
+        ) {
+          return state;
+        }
+        changed = true;
+        return { quote: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
     },
 
     updatePomodoro: (patch) => {
-      set((state) => ({
-        pomodoro: {
+      let changed = false;
+      set((state) => {
+        const next: PomodoroSettings = {
           focusMinutes:
             patch.focusMinutes !== undefined
               ? clampMinutes(patch.focusMinutes, state.pomodoro.focusMinutes)
@@ -1107,9 +1059,20 @@ export const useJournalStore = create<JournalStore>((set, get) => {
             patch.completedSessions !== undefined
               ? Math.max(0, Math.floor(patch.completedSessions))
               : state.pomodoro.completedSessions,
-        },
-      }));
-      scheduleSave();
+        };
+        if (
+          next.focusMinutes === state.pomodoro.focusMinutes &&
+          next.breakMinutes === state.pomodoro.breakMinutes &&
+          next.completedSessions === state.pomodoro.completedSessions
+        ) {
+          return state;
+        }
+        changed = true;
+        return { pomodoro: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
     },
 
     incrementPomodoroSessions: () => {

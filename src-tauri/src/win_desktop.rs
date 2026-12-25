@@ -734,15 +734,25 @@ mod platform {
         }
     }
 
-    pub fn cursor_pos_relative_to_window(window_hwnd_raw: isize) -> Option<(i32, i32)> {
+    pub fn cursor_screen_pos() -> Option<(i32, i32)> {
         let mut pt = POINT::default();
         // SAFETY: Queries current cursor position in screen coordinates.
         unsafe { GetCursorPos(&raw mut pt) }.ok()?;
+        Some((pt.x, pt.y))
+    }
+
+    pub fn window_top_left(window_hwnd_raw: isize) -> Option<(i32, i32)> {
         let hwnd = HWND(window_hwnd_raw as *mut c_void);
         let mut rect = RECT::default();
         // SAFETY: Reads the window's screen bounding rectangle.
         unsafe { GetWindowRect(hwnd, &raw mut rect) }.ok()?;
-        Some((pt.x - rect.left, pt.y - rect.top))
+        Some((rect.left, rect.top))
+    }
+
+    pub fn cursor_pos_relative_to_window(window_hwnd_raw: isize) -> Option<(i32, i32)> {
+        let (cx, cy) = cursor_screen_pos()?;
+        let (left, top) = window_top_left(window_hwnd_raw)?;
+        Some((cx - left, cy - top))
     }
 
     pub fn attach_desktop_bottom(window: &WebviewWindow) -> Result<(), DesktopError> {
@@ -781,6 +791,9 @@ mod platform {
         // on our own main window handle.
         let current_ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
         let next_ex_style = compute_click_through_ex_style(current_ex_style, enabled);
+        if next_ex_style == current_ex_style {
+            return Ok(());
+        }
         unsafe {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex_style);
             SetWindowPos(
@@ -798,7 +811,7 @@ mod platform {
             detail: err.to_string(),
         })?;
 
-        tracing::info!(
+        tracing::debug!(
             enabled,
             prev_ex_style = format_args!("{current_ex_style:#x}"),
             next_ex_style = format_args!("{next_ex_style:#x}"),
@@ -1000,6 +1013,14 @@ mod platform {
 
     pub fn detach_wallpaper_layer(_window: &WebviewWindow) {}
 
+    pub fn cursor_screen_pos() -> Option<(i32, i32)> {
+        None
+    }
+
+    pub fn window_top_left(_window_hwnd_raw: isize) -> Option<(i32, i32)> {
+        None
+    }
+
     pub fn cursor_pos_relative_to_window(_window_hwnd_raw: isize) -> Option<(i32, i32)> {
         None
     }
@@ -1049,6 +1070,18 @@ pub fn set_wallpaper_visible(window: &WebviewWindow, visible: bool) -> Result<()
 /// Detaches and hides the `wallpaper` window cleanly on exit.
 pub fn detach_wallpaper_layer(window: &WebviewWindow) {
     platform::detach_wallpaper_layer(window);
+}
+
+/// Returns the current cursor position in screen coordinates.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn cursor_screen_pos() -> Option<(i32, i32)> {
+    platform::cursor_screen_pos()
+}
+
+/// Returns the window's top-left screen corner `(left, top)`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn window_top_left(window_hwnd_raw: isize) -> Option<(i32, i32)> {
+    platform::window_top_left(window_hwnd_raw)
 }
 
 /// Returns the cursor position relative to the window's top-left screen corner.

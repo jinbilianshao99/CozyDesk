@@ -93,10 +93,10 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
           transition={{ duration: 0.4 }}
           onDoubleClick={openEditor}
           title="双击可自定义或隐藏语录贴片"
-          className={`group cursor-text px-3 py-2 transition-all rounded-2xl backdrop-blur-[2px] ${
+          className={`group cursor-text px-3 py-2 transition-all rounded-2xl ${
             !layoutLocked
-              ? "border border-dashed border-cozy-peach/65 bg-cozy-paper/65"
-              : "bg-cozy-paper/45 border border-cozy-border/45 hover:bg-cozy-paper/65 shadow-journal-sm"
+              ? "border border-dashed border-cozy-peach/65 bg-cozy-paper/75"
+              : "bg-cozy-paper/70 border border-cozy-border/45 hover:bg-cozy-paper/85 shadow-journal-sm"
           }`}
         >
           <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-cozy-latte/90 mb-1">

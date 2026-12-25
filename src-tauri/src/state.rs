@@ -1,5 +1,5 @@
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,11 @@ pub const WALLPAPER_WINDOW_LABEL: &str = "wallpaper";
 
 const FULLSCREEN_POLL_INTERVAL: Duration = Duration::from_millis(1500);
 #[cfg(windows)]
-const CURSOR_POLL_INTERVAL: Duration = Duration::from_millis(40);
+const CURSOR_ACTIVE_POLL: Duration = Duration::from_millis(40);
+#[cfg(windows)]
+const CURSOR_IDLE_POLL: Duration = Duration::from_millis(100);
+#[cfg(windows)]
+const CURSOR_IDLE_THRESHOLD: Duration = Duration::from_millis(1500);
 
 /// Screen-space rectangle (in physical pixels relative to `main` window's top-left)
 /// representing an interactive UI element that must intercept mouse clicks.
@@ -131,9 +135,15 @@ pub struct AppState {
     modes: Mutex<DesktopModeState>,
     tray: Mutex<Option<TrayMenuHandles>>,
     wallpaper_state: Mutex<Option<Value>>,
+    wallpaper_transparent: AtomicBool,
     interactive_regions: Mutex<InteractiveHitConfig>,
     fullscreen_occluded: AtomicBool,
     native_click_through_active: AtomicBool,
+    hit_state_version: AtomicU64,
+    cursor_wake: (Mutex<u64>, Condvar),
+    shutdown: AtomicBool,
+    initial_store_cache: Mutex<Option<Value>>,
+    store_io_lock: Arc<Mutex<()>>,
 }
 
 impl Default for AppState {
@@ -142,9 +152,15 @@ impl Default for AppState {
             modes: Mutex::new(DesktopModeState::default()),
             tray: Mutex::new(None),
             wallpaper_state: Mutex::new(None),
+            wallpaper_transparent: AtomicBool::new(false),
             interactive_regions: Mutex::new(InteractiveHitConfig::default()),
             fullscreen_occluded: AtomicBool::new(false),
             native_click_through_active: AtomicBool::new(false),
+            hit_state_version: AtomicU64::new(0),
+            cursor_wake: (Mutex::new(0), Condvar::new()),
+            shutdown: AtomicBool::new(false),
+            initial_store_cache: Mutex::new(None),
+            store_io_lock: Arc::new(Mutex::new(())),
         }
     }
 }
@@ -174,6 +190,31 @@ impl AppState {
             .store(value, Ordering::Relaxed);
     }
 
+    pub fn is_shutdown(&self) -> bool {
+        self.shutdown.load(Ordering::Relaxed)
+    }
+
+    pub fn signal_shutdown(&self) {
+        self.shutdown.store(true, Ordering::Relaxed);
+        self.notify_cursor_watcher();
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn hit_state_version(&self) -> u64 {
+        self.hit_state_version.load(Ordering::Acquire)
+    }
+
+    pub fn notify_cursor_watcher(&self) {
+        let (lock, cvar) = &self.cursor_wake;
+        if let Ok(mut seq) = lock.lock() {
+            *seq = seq.wrapping_add(1);
+            self.hit_state_version.store(*seq, Ordering::Release);
+            cvar.notify_all();
+        } else {
+            self.hit_state_version.fetch_add(1, Ordering::Release);
+        }
+    }
+
     pub fn get_wallpaper_state(&self) -> Result<Option<Value>, DesktopError> {
         self.wallpaper_state
             .lock()
@@ -182,36 +223,100 @@ impl AppState {
     }
 
     pub fn set_wallpaper_state(&self, wallpaper: Value) -> Result<(), DesktopError> {
-        let mut guard = self
-            .wallpaper_state
-            .lock()
-            .map_err(|_| DesktopError::StateLock)?;
-        *guard = Some(wallpaper);
+        let is_transparent = is_wallpaper_mode_transparent(Some(&wallpaper));
+        {
+            let mut guard = self
+                .wallpaper_state
+                .lock()
+                .map_err(|_| DesktopError::StateLock)?;
+            *guard = Some(wallpaper);
+        }
+        self.wallpaper_transparent
+            .store(is_transparent, Ordering::Relaxed);
+        self.notify_cursor_watcher();
         Ok(())
     }
 
     pub fn is_wallpaper_transparent(&self) -> bool {
-        self.wallpaper_state
-            .lock()
-            .map(|guard| is_wallpaper_mode_transparent(guard.as_ref()))
-            .unwrap_or(false)
+        self.wallpaper_transparent.load(Ordering::Relaxed)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn interactive_config(&self) -> Result<InteractiveHitConfig, DesktopError> {
-        self.interactive_regions
+    pub fn set_initial_store_cache(&self, value: Value) -> Result<(), DesktopError> {
+        let mut guard = self
+            .initial_store_cache
             .lock()
-            .map(|guard| guard.clone())
-            .map_err(|_| DesktopError::StateLock)
+            .map_err(|_| DesktopError::StateLock)?;
+        *guard = Some(value);
+        Ok(())
+    }
+
+    pub fn take_initial_store_cache(&self) -> Result<Option<Value>, DesktopError> {
+        let mut guard = self
+            .initial_store_cache
+            .lock()
+            .map_err(|_| DesktopError::StateLock)?;
+        Ok(guard.take())
+    }
+
+    pub fn clear_initial_store_cache(&self) -> Result<(), DesktopError> {
+        let mut guard = self
+            .initial_store_cache
+            .lock()
+            .map_err(|_| DesktopError::StateLock)?;
+        *guard = None;
+        Ok(())
+    }
+
+    pub fn store_io_lock(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.store_io_lock)
     }
 
     pub fn set_interactive_config(&self, config: InteractiveHitConfig) -> Result<(), DesktopError> {
-        let mut guard = self
+        {
+            let mut guard = self
+                .interactive_regions
+                .lock()
+                .map_err(|_| DesktopError::StateLock)?;
+            *guard = config;
+        }
+        self.notify_cursor_watcher();
+        Ok(())
+    }
+
+    /// Returns `true` only when cursor polling is actually needed to toggle click-through.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn dynamic_hit_test_needed(&self) -> Result<bool, DesktopError> {
+        let modes = self.snapshot()?;
+        if modes.click_through || !modes.layout_locked {
+            return Ok(false);
+        }
+        if !modes.wallpaper_behind_icons && !self.is_wallpaper_transparent() {
+            return Ok(false);
+        }
+        let guard = self
             .interactive_regions
             .lock()
             .map_err(|_| DesktopError::StateLock)?;
-        *guard = config;
-        Ok(())
+        Ok(!guard.full_interactive && !guard.regions.is_empty())
+    }
+
+    /// Evaluates whether `WS_EX_TRANSPARENT` should be active without cloning region rects.
+    pub fn evaluate_desired_click_through(
+        &self,
+        cursor_local: Option<(i32, i32)>,
+    ) -> Result<bool, DesktopError> {
+        let modes = self.snapshot()?;
+        let wallpaper_is_transparent = self.is_wallpaper_transparent();
+        let guard = self
+            .interactive_regions
+            .lock()
+            .map_err(|_| DesktopError::StateLock)?;
+        Ok(compute_desired_native_click_through(
+            modes,
+            wallpaper_is_transparent,
+            &guard,
+            cursor_local,
+        ))
     }
 
     pub fn set_wallpaper_behind_icons(
@@ -233,9 +338,13 @@ impl AppState {
     where
         F: FnOnce(&mut DesktopModeState),
     {
-        let mut guard = self.modes.lock().map_err(|_| DesktopError::StateLock)?;
-        updater(&mut guard);
-        Ok(*guard)
+        let snapshot = {
+            let mut guard = self.modes.lock().map_err(|_| DesktopError::StateLock)?;
+            updater(&mut guard);
+            *guard
+        };
+        self.notify_cursor_watcher();
+        Ok(snapshot)
     }
 
     fn sync_tray(&self, state: DesktopModeState) -> Result<(), DesktopError> {
@@ -265,15 +374,9 @@ pub fn apply_click_through(
     let desired_native = if enabled {
         true
     } else {
-        let hit_config = state.interactive_config().unwrap_or_default();
         let cursor_local = win_desktop::main_window_hwnd_raw(&window)
             .and_then(win_desktop::cursor_pos_relative_to_window);
-        compute_desired_native_click_through(
-            snapshot,
-            state.is_wallpaper_transparent(),
-            &hit_config,
-            cursor_local,
-        )
+        state.evaluate_desired_click_through(cursor_local)?
     };
     win_desktop::set_click_through(&window, desired_native)?;
     state.set_native_click_through_active(desired_native);
@@ -427,13 +530,17 @@ pub fn spawn_fullscreen_watcher(app: AppHandle) {
             loop {
                 std::thread::sleep(FULLSCREEN_POLL_INTERVAL);
 
+                let state = app.state::<AppState>();
+                if state.is_shutdown() {
+                    break;
+                }
+
                 let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
                     break;
                 };
                 let self_hwnd = win_desktop::main_window_hwnd_raw(&window);
                 let is_fullscreen = win_desktop::is_foreground_window_fullscreen(self_hwnd);
 
-                let state = app.state::<AppState>();
                 if state.set_fullscreen_occluded(is_fullscreen) {
                     tracing::debug!(
                         is_fullscreen,
@@ -457,43 +564,102 @@ pub fn spawn_fullscreen_watcher(app: AppHandle) {
 /// desktop space and interactive CozyDesk cards.
 #[cfg(windows)]
 pub fn spawn_cursor_passthrough_watcher(app: AppHandle) {
+    use std::time::Instant;
+
     let spawned = std::thread::Builder::new()
         .name("cozydesk-cursor-hit".to_owned())
         .spawn(move || {
-            loop {
-                std::thread::sleep(CURSOR_POLL_INTERVAL);
+            let mut last_cursor: Option<(i32, i32)> = None;
+            let mut last_move_at = Instant::now();
+            let mut last_version = u64::MAX;
 
+            loop {
+                let state = app.state::<AppState>();
+                if state.is_shutdown() {
+                    break;
+                }
                 let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
                     break;
                 };
-                let state = app.state::<AppState>();
-                let Ok(modes) = state.snapshot() else {
-                    continue;
-                };
-                let Ok(hit_config) = state.interactive_config() else {
-                    continue;
-                };
-                let cursor_local = win_desktop::main_window_hwnd_raw(&window)
-                    .and_then(win_desktop::cursor_pos_relative_to_window);
-                let desired = compute_desired_native_click_through(
-                    modes,
-                    state.is_wallpaper_transparent(),
-                    &hit_config,
-                    cursor_local,
-                );
 
-                if desired != state.is_native_click_through_active() {
-                    state.set_native_click_through_active(desired);
-                    let app_handle = app.clone();
-                    let _ = app.run_on_main_thread(move || {
-                        let st = app_handle.state::<AppState>();
-                        let latest = st.is_native_click_through_active();
-                        if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL)
-                            && let Err(err) = win_desktop::set_click_through(&win, latest)
-                        {
-                            tracing::warn!(%err, "failed to update dynamic click-through");
+                let ver_before = state.hit_state_version();
+                let Ok(needed) = state.dynamic_hit_test_needed() else {
+                    std::thread::sleep(CURSOR_IDLE_POLL);
+                    continue;
+                };
+
+                if !needed {
+                    if let Ok(desired) = state.evaluate_desired_click_through(None)
+                        && desired != state.is_native_click_through_active()
+                    {
+                        state.set_native_click_through_active(desired);
+                        let app_handle = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            let st = app_handle.state::<AppState>();
+                            let latest = st.is_native_click_through_active();
+                            if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL)
+                                && let Err(err) = win_desktop::set_click_through(&win, latest)
+                            {
+                                tracing::warn!(%err, "failed to sync click-through state");
+                            }
+                        });
+                    }
+                    last_cursor = None;
+                    last_version = u64::MAX;
+
+                    let (lock, cvar) = &state.cursor_wake;
+                    if let Ok(mut seq) = lock.lock() {
+                        while *seq == ver_before && !state.is_shutdown() {
+                            match cvar.wait(seq) {
+                                Ok(next) => seq = next,
+                                Err(_) => return,
+                            }
                         }
+                    }
+                    continue;
+                }
+
+                let cur = win_desktop::cursor_screen_pos();
+                if cur != last_cursor || ver_before != last_version {
+                    if cur != last_cursor {
+                        last_move_at = Instant::now();
+                    }
+                    let cursor_local = cur.and_then(|(cx, cy)| {
+                        let (left, top) = win_desktop::main_window_hwnd_raw(&window)
+                            .and_then(win_desktop::window_top_left)?;
+                        Some((cx - left, cy - top))
                     });
+                    if let Ok(desired) = state.evaluate_desired_click_through(cursor_local)
+                        && desired != state.is_native_click_through_active()
+                    {
+                        state.set_native_click_through_active(desired);
+                        let app_handle = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            let st = app_handle.state::<AppState>();
+                            let latest = st.is_native_click_through_active();
+                            if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL)
+                                && let Err(err) = win_desktop::set_click_through(&win, latest)
+                            {
+                                tracing::warn!(%err, "failed to update dynamic click-through");
+                            }
+                        });
+                    }
+                    last_cursor = cur;
+                    last_version = ver_before;
+                }
+
+                let wait_dur = if last_move_at.elapsed() >= CURSOR_IDLE_THRESHOLD {
+                    CURSOR_IDLE_POLL
+                } else {
+                    CURSOR_ACTIVE_POLL
+                };
+
+                let (lock, cvar) = &state.cursor_wake;
+                if let Ok(guard) = lock.lock()
+                    && *guard == ver_before
+                    && !state.is_shutdown()
+                {
+                    let _ = cvar.wait_timeout(guard, wait_dur);
                 }
             }
         });
@@ -631,5 +797,73 @@ mod tests {
             &cfg,
             Some((100, 200))
         ));
+    }
+
+    #[test]
+    fn wallpaper_transparent_atomic_syncs_and_drives_dynamic_hit_testing() {
+        let state = AppState::default();
+        let card = InteractiveRect {
+            x: 500,
+            y: 100,
+            width: 300,
+            height: 200,
+        };
+        assert!(!state.is_wallpaper_transparent());
+        assert!(!state.dynamic_hit_test_needed().unwrap());
+
+        state
+            .set_interactive_config(InteractiveHitConfig {
+                full_interactive: false,
+                regions: vec![card],
+            })
+            .unwrap();
+        // Single-window non-transparent -> polling not needed.
+        assert!(!state.dynamic_hit_test_needed().unwrap());
+        assert!(
+            !state
+                .evaluate_desired_click_through(Some((10, 10)))
+                .unwrap()
+        );
+
+        let v0 = state.hit_state_version();
+        state
+            .set_wallpaper_state(json!({ "mode": "transparent" }))
+            .unwrap();
+        assert!(state.is_wallpaper_transparent());
+        assert!(state.hit_state_version() > v0);
+        assert!(state.dynamic_hit_test_needed().unwrap());
+        assert!(
+            state
+                .evaluate_desired_click_through(Some((10, 10)))
+                .unwrap()
+        );
+        assert!(
+            !state
+                .evaluate_desired_click_through(Some((600, 150)))
+                .unwrap()
+        );
+
+        state
+            .set_wallpaper_state(json!({ "mode": "preset" }))
+            .unwrap();
+        assert!(!state.is_wallpaper_transparent());
+        assert!(!state.dynamic_hit_test_needed().unwrap());
+    }
+
+    #[test]
+    fn initial_store_cache_takes_once_and_clears() {
+        let state = AppState::default();
+        assert_eq!(state.take_initial_store_cache().unwrap(), None);
+
+        let payload = json!({ "version": 1, "activeMemoId": "memo-1" });
+        state.set_initial_store_cache(payload.clone()).unwrap();
+        assert_eq!(state.take_initial_store_cache().unwrap(), Some(payload));
+        assert_eq!(state.take_initial_store_cache().unwrap(), None);
+
+        state
+            .set_initial_store_cache(json!({ "version": 1 }))
+            .unwrap();
+        state.clear_initial_store_cache().unwrap();
+        assert_eq!(state.take_initial_store_cache().unwrap(), None);
     }
 }

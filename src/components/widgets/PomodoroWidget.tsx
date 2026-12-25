@@ -23,8 +23,14 @@ function formatTime(totalSeconds: number): string {
 export const PomodoroWidget = memo(function PomodoroWidget() {
   const mugClipId = useId();
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
+  const isFullscreenPaused = useDesktopStore(
+    (state) => state.isFullscreenPaused,
+  );
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
   const pomodoro = useJournalStore((state) => state.pomodoro);
+  const pauseOnFullscreen = useJournalStore(
+    (state) => state.wallpaper.pauseOnFullscreen,
+  );
   const updatePomodoro = useJournalStore((state) => state.updatePomodoro);
   const incrementPomodoroSessions = useJournalStore(
     (state) => state.incrementPomodoroSessions,
@@ -44,9 +50,14 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
   const totalDuration =
     (phase === "focus" ? pomodoro.focusMinutes : pomodoro.breakMinutes) * 60;
   // During focus the hot cocoa slowly lowers (1 -> 0.08); during break it refills.
-  const progress = Math.max(0, Math.min(1, remainingSeconds / Math.max(1, totalDuration)));
-  const fillRatio = phase === "focus" ? 0.08 + progress * 0.84 : 0.92 - progress * 0.78;
+  const progress = Math.max(
+    0,
+    Math.min(1, remainingSeconds / Math.max(1, totalDuration)),
+  );
+  const fillRatio =
+    phase === "focus" ? 0.08 + progress * 0.84 : 0.92 - progress * 0.78;
   const liquidTopY = 84 - fillRatio * 42; // mug interior spans y=42..84
+  const showSteam = isRunning && !(isFullscreenPaused && pauseOnFullscreen);
 
   useEffect(() => {
     if (!isRunning) return;
@@ -55,41 +66,61 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
       endAtRef.current = Date.now() + remainingRef.current * 1000;
     }
 
-    const timer = window.setInterval(() => {
+    let timeoutId = 0;
+
+    const completePhase = () => {
+      endAtRef.current = null;
+      setIsRunning(false);
+
+      if (phase === "focus") {
+        incrementPomodoroSessions();
+        setPhase("break");
+        setRemainingSeconds(pomodoro.breakMinutes * 60);
+        setStatusTip("专注完成啦，起来伸个懒腰吧");
+        void sendGentleNotification(
+          "CozyDesk 热可可番茄钟",
+          `一杯专注完成！休息 ${pomodoro.breakMinutes} 分钟再继续吧`,
+        ).catch(() => {});
+        recordInteraction("番茄钟：完成一轮专注");
+      } else {
+        setPhase("focus");
+        setRemainingSeconds(pomodoro.focusMinutes * 60);
+        setStatusTip("休息结束，继续暖暖地出发");
+        void sendGentleNotification(
+          "CozyDesk 热可可番茄钟",
+          "休息时间结束，准备好开始下一杯专注了吗？",
+        ).catch(() => {});
+        recordInteraction("番茄钟：结束休息");
+      }
+    };
+
+    const nextTickDelay = (leftMs: number) =>
+      Math.min(leftMs, Math.max(16, leftMs % 1000 || 1000));
+
+    const tick = () => {
       const target = endAtRef.current;
       if (target === null) return;
-      const left = Math.max(0, (target - Date.now()) / 1000);
-      setRemainingSeconds(left);
-
-      if (left <= 0) {
-        window.clearInterval(timer);
-        endAtRef.current = null;
-        setIsRunning(false);
-
-        if (phase === "focus") {
-          incrementPomodoroSessions();
-          setPhase("break");
-          setRemainingSeconds(pomodoro.breakMinutes * 60);
-          setStatusTip("专注完成啦，起来伸个懒腰吧");
-          void sendGentleNotification(
-            "CozyDesk 热可可番茄钟",
-            `一杯专注完成！休息 ${pomodoro.breakMinutes} 分钟再继续吧`,
-          ).catch(() => {});
-          recordInteraction("番茄钟：完成一轮专注");
-        } else {
-          setPhase("focus");
-          setRemainingSeconds(pomodoro.focusMinutes * 60);
-          setStatusTip("休息结束，继续暖暖地出发");
-          void sendGentleNotification(
-            "CozyDesk 热可可番茄钟",
-            "休息时间结束，准备好开始下一杯专注了吗？",
-          ).catch(() => {});
-          recordInteraction("番茄钟：结束休息");
-        }
+      const leftMs = target - Date.now();
+      if (leftMs <= 0) {
+        setRemainingSeconds(0);
+        completePhase();
+        return;
       }
-    }, 250);
 
-    return () => window.clearInterval(timer);
+      const nextSeconds = Math.max(0, Math.ceil(leftMs / 1000));
+      setRemainingSeconds((prev) => (prev === nextSeconds ? prev : nextSeconds));
+      timeoutId = window.setTimeout(tick, nextTickDelay(leftMs));
+    };
+
+    const initialLeftMs = endAtRef.current - Date.now();
+    if (initialLeftMs <= 0) {
+      setRemainingSeconds(0);
+      completePhase();
+      return;
+    }
+    timeoutId = window.setTimeout(tick, nextTickDelay(initialLeftMs));
+
+    return () => window.clearTimeout(timeoutId);
   }, [
     isRunning,
     phase,
@@ -102,6 +133,10 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
   const handleToggleRun = () => {
     setStatusTip(null);
     if (isRunning) {
+      if (endAtRef.current !== null) {
+        const leftMs = Math.max(0, endAtRef.current - Date.now());
+        setRemainingSeconds(Math.ceil(leftMs / 1000));
+      }
       endAtRef.current = null;
       setIsRunning(false);
       recordInteraction("番茄钟：暂停计时");
@@ -202,33 +237,28 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
 
       {/* Hand-drawn Hot Cocoa Mug + Timer */}
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1">
-        <svg viewBox="0 0 120 100" className="w-28 h-24 overflow-visible" aria-hidden="true">
+        <svg
+          viewBox="0 0 120 100"
+          className="w-28 h-24 overflow-visible"
+          aria-hidden="true"
+        >
           <defs>
             <clipPath id={mugClipId}>
               <path d="M31 40 H81 V69 C81 80, 72 86, 56 86 C40 86, 31 80, 31 69 Z" />
             </clipPath>
           </defs>
 
-          {/* Animated steam wisps (only rendered while running -> 0% idle CPU) */}
-          {isRunning && (
+          {/* Animated steam wisps (only rendered while running and not fullscreen-paused) */}
+          {showSteam && (
             <g
               stroke="#E5CFC2"
               strokeWidth="2.4"
               strokeLinecap="round"
               fill="none"
             >
-              <path
-                className="cozy-steam-1"
-                d="M44 30 C40 24, 48 18, 44 12"
-              />
-              <path
-                className="cozy-steam-2"
-                d="M56 28 C60 22, 52 15, 56 8"
-              />
-              <path
-                className="cozy-steam-3"
-                d="M68 30 C64 24, 72 18, 68 12"
-              />
+              <path className="cozy-steam-1" d="M44 30 C40 24, 48 18, 44 12" />
+              <path className="cozy-steam-2" d="M56 28 C60 22, 52 15, 56 8" />
+              <path className="cozy-steam-3" d="M68 30 C64 24, 72 18, 68 12" />
             </g>
           )}
 
@@ -325,7 +355,12 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
         </div>
 
         <div className="text-[10px] text-cozy-latte h-3.5 text-center truncate max-w-full">
-          {statusTip ?? (isRunning ? (phase === "focus" ? "正在温热专注中..." : "正在悠闲小憩...") : "点击开始泡一杯热可可")}
+          {statusTip ??
+            (isRunning
+              ? phase === "focus"
+                ? "正在温热专注中..."
+                : "正在悠闲小憩..."
+              : "点击开始泡一杯热可可")}
         </div>
       </div>
 

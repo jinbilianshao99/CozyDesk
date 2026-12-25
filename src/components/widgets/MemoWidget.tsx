@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { Columns2, NotebookPen, Plus, Trash2 } from "lucide-react";
 import { JournalCard } from "../JournalCard";
 import { SnowflakeSticker } from "../HandDrawnStickers";
@@ -44,7 +44,7 @@ const THEME_META: Record<
 
 const THEME_LIST: ReadonlyArray<MemoPaperTheme> = ["cream", "sakura", "mint"];
 
-function StickyNotePane({
+const StickyNotePane = memo(function StickyNotePane({
   note,
   canDelete,
   compact,
@@ -55,8 +55,11 @@ function StickyNotePane({
   note: MemoNote;
   canDelete: boolean;
   compact: boolean;
-  onUpdate: (patch: Partial<Pick<MemoNote, "title" | "content" | "theme">>) => void;
-  onDelete: () => void;
+  onUpdate: (
+    id: string,
+    patch: Partial<Pick<MemoNote, "title" | "content" | "theme">>,
+  ) => void;
+  onDelete: (id: string) => void;
   onBlurFlush: () => void;
 }) {
   const theme = THEME_META[note.theme];
@@ -77,7 +80,7 @@ function StickyNotePane({
           type="text"
           maxLength={20}
           value={note.title}
-          onChange={(e) => onUpdate({ title: e.target.value })}
+          onChange={(e) => onUpdate(note.id, { title: e.target.value })}
           onBlur={onBlurFlush}
           aria-label="便签标题"
           placeholder="便签标题..."
@@ -89,7 +92,7 @@ function StickyNotePane({
             <button
               key={themeId}
               type="button"
-              onClick={() => onUpdate({ theme: themeId })}
+              onClick={() => onUpdate(note.id, { theme: themeId })}
               title={`切换为${THEME_META[themeId].label}`}
               aria-label={`切换为${THEME_META[themeId].label}`}
               className={`w-4 h-4 rounded-full border transition-all ${THEME_META[themeId].swatchClass} ${
@@ -102,7 +105,7 @@ function StickyNotePane({
           {canDelete && (
             <button
               type="button"
-              onClick={onDelete}
+              onClick={() => onDelete(note.id)}
               aria-label="删除便签"
               className="ml-0.5 w-4 h-4 rounded-md hover:bg-cozy-coral/15 text-cozy-latte hover:text-cozy-coral flex items-center justify-center"
             >
@@ -115,7 +118,7 @@ function StickyNotePane({
       {/* Editable Content */}
       <textarea
         value={note.content}
-        onChange={(e) => onUpdate({ content: e.target.value })}
+        onChange={(e) => onUpdate(note.id, { content: e.target.value })}
         onBlur={onBlurFlush}
         aria-label="便签正文"
         placeholder="单击这里写下你的小想法..."
@@ -125,7 +128,7 @@ function StickyNotePane({
       />
     </div>
   );
-}
+});
 
 export const MemoWidget = memo(function MemoWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
@@ -140,17 +143,30 @@ export const MemoWidget = memo(function MemoWidget() {
 
   const [sideBySide, setSideBySide] = useState(false);
 
+  const handleDeleteMemo = useCallback(
+    (id: string) => {
+      deleteMemo(id);
+      recordInteraction("备忘录：删除便利贴");
+    },
+    [deleteMemo, recordInteraction],
+  );
+
+  const handleBlurFlush = useCallback(() => {
+    void flushSave();
+  }, [flushSave]);
+
   const activeMemo = memos.find((m) => m.id === activeMemoId) ?? memos[0];
   const activeTheme = THEME_META[activeMemo?.theme ?? "cream"];
 
   // In side-by-side mode show active memo plus the next sibling memo.
-  const displayedMemos = sideBySide && memos.length >= 2
-    ? (() => {
-        const idx = memos.findIndex((m) => m.id === activeMemo.id);
-        const secondIdx = (idx + 1) % memos.length;
-        return [memos[idx], memos[secondIdx]];
-      })()
-    : [activeMemo];
+  const displayedMemos =
+    sideBySide && memos.length >= 2
+      ? (() => {
+          const idx = memos.findIndex((m) => m.id === activeMemo.id);
+          const secondIdx = (idx + 1) % memos.length;
+          return [memos[idx], memos[secondIdx]];
+        })()
+      : [activeMemo];
 
   return (
     <JournalCard
@@ -233,14 +249,9 @@ export const MemoWidget = memo(function MemoWidget() {
             note={note}
             canDelete={memos.length > 1}
             compact={displayedMemos.length === 2}
-            onUpdate={(patch) => updateMemo(note.id, patch)}
-            onDelete={() => {
-              deleteMemo(note.id);
-              recordInteraction("备忘录：删除便利贴");
-            }}
-            onBlurFlush={() => {
-              void flushSave();
-            }}
+            onUpdate={updateMemo}
+            onDelete={handleDeleteMemo}
+            onBlurFlush={handleBlurFlush}
           />
         ))}
       </div>

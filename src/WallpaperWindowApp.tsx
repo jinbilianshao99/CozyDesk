@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { WallpaperCanvasView } from "./components/WallpaperCanvas";
-import { WallpaperLayerView } from "./components/WallpaperLayer";
+import { WallpaperCanvasView } from "./components/WallpaperCanvasView";
+import { WallpaperLayerView } from "./components/WallpaperLayerView";
 import {
   fetchDesktopState,
   fetchFullscreenState,
@@ -12,10 +12,10 @@ import {
 } from "./lib/desktopBridge";
 import {
   createDefaultWallpaperSettings,
-  normalizeLoadedData,
+  isSameWallpaper,
   normalizeWallpaper,
   type WallpaperSettings,
-} from "./stores/journalStore";
+} from "./lib/wallpaperTypes";
 
 export default function WallpaperWindowApp() {
   const [wallpaper, setWallpaper] = useState<WallpaperSettings>(() =>
@@ -30,20 +30,23 @@ export default function WallpaperWindowApp() {
 
     const init = async () => {
       try {
-        const [syncedWallpaper, storedData, desktopState, fullscreen] =
-          await Promise.all([
-            fetchWallpaperState<unknown>(),
-            loadStoreData<unknown>(),
-            fetchDesktopState(),
-            fetchFullscreenState(),
-          ]);
+        const [syncedWallpaper, desktopState, fullscreen] = await Promise.all([
+          fetchWallpaperState<unknown>(),
+          fetchDesktopState(),
+          fetchFullscreenState(),
+        ]);
 
         if (disposed) return;
 
         if (syncedWallpaper && typeof syncedWallpaper === "object") {
-          setWallpaper(normalizeWallpaper(syncedWallpaper));
-        } else if (storedData && typeof storedData === "object") {
-          setWallpaper(normalizeLoadedData(storedData).wallpaper);
+          const next = normalizeWallpaper(syncedWallpaper);
+          setWallpaper((prev) => (isSameWallpaper(prev, next) ? prev : next));
+        } else {
+          const storedData = await loadStoreData<Record<string, unknown>>();
+          if (!disposed && storedData && typeof storedData === "object") {
+            const next = normalizeWallpaper(storedData.wallpaper);
+            setWallpaper((prev) => (isSameWallpaper(prev, next) ? prev : next));
+          }
         }
 
         setParticlesEnabled(desktopState.particlesEnabled);
@@ -54,9 +57,10 @@ export default function WallpaperWindowApp() {
 
       const [unlistenWallpaper, unlistenDesktop, unlistenFullscreen] =
         await Promise.all([
-          subscribeWallpaperChanged<unknown>((next) => {
+          subscribeWallpaperChanged<unknown>((raw) => {
             if (!disposed) {
-              setWallpaper(normalizeWallpaper(next));
+              const next = normalizeWallpaper(raw);
+              setWallpaper((prev) => (isSameWallpaper(prev, next) ? prev : next));
             }
           }),
           subscribeDesktopState((next) => {
@@ -97,7 +101,7 @@ export default function WallpaperWindowApp() {
         isFullscreenPaused={isFullscreenPaused}
       />
       <WallpaperCanvasView
-        particlesEnabled={particlesEnabled}
+        particlesEnabled={particlesEnabled && wallpaper.mode !== "transparent"}
         isFullscreenPaused={isFullscreenPaused}
         pauseOnFullscreen={wallpaper.pauseOnFullscreen}
         particleStyle={wallpaper.particleStyle}

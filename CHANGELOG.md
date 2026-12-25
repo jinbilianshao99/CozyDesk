@@ -2,6 +2,30 @@
 
 All notable changes to **CozyDesk（暖系手账桌面）** will be documented in this file.
 
+## [0.5.2] - 2026-12-25
+
+全面优化前后端性能，降低空闲/运行期 CPU、GPU 与双 WebView 内存占用，提升启动与交互流畅度。
+
+### Changed
+- **壁纸窗口解耦与分包优化**：
+  - 移除 `index.html` 阻塞首屏的 Google Fonts `<link>`，改为在主窗口挂载后异步注入，`wallpaper` 窗口零外部网络请求。
+  - 抽离零依赖 `wallpaperTypes.ts`、无 Zustand / Framer Motion 的 `WallpaperLayerView.tsx`（纯 CSS 450ms 淡入淡出过渡，视频卸载时主动释放解码器）与 `WallpaperCanvasView.tsx`。
+  - `main.tsx` 按窗口动态加载 `App` / `WallpaperWindowApp`，`vite.config.ts` 升级构建目标并改为函数式 `manualChunks`，确保壁纸窗口仅加载 `vendor-react`，不引入 `vendor-widgets`、`vendor-motion` 与 `vendor-lunar`。
+  - `WallpaperWindowApp` 优先复用后端已同步壁纸状态避免重复读盘，透明模式下停用粒子画布。
+- **Canvas 与 CSS 渲染优化**：
+  - `WallpaperCanvasView` 缓存光晕与粒子离屏 sprite，花瓣改用 `setTransform` + `drawImage` 消除逐帧 `save/restore` 与 CSS 颜色解析；采用 `setTimeout` + `rAF` 约 24fps 低唤醒节拍，暂停或隐藏时将画布宽高归零释放显存。
+  - `.cozy-paper-card` 用轻量 64×64 索引色暖可可 PNG 噪点替换 SVG `<feTurbulence>` 滤镜与 `mix-blend-mode: multiply`，并添加 `contain: layout style;`。
+  - 移除 `DailyQuoteSticker` 常驻 `backdrop-blur-[2px]`。
+- **React 渲染与状态持久化优化**：
+  - `journalStore` 增加异步写入串行合并与多项 setter 相等性拦截，`desktopStore` 增加内置壁纸列表比对。
+  - `App` 命令式同步壁纸状态，全交互态下跳过 Observer 注册，非全交互态采用增量 `ResizeObserver` diff 与过滤式 `MutationObserver`；懒加载 `SettingsModal`、`PomodoroWidget` 与 `CountdownWidget`。
+  - `SettingsModal` 拆为轻量壳组件，有封面的动态壁纸卡片仅在悬停时挂载 `<video>` 解码器。
+  - 全部 6 个小组件完成状态隔离与 memo 化：月历网格加入 24 条上限缓存，待办/计划/备忘/倒数日隔离输入与编辑态，番茄钟改为整秒对齐的 `setTimeout` 链并在全屏休眠时暂停热气动画。
+- **Rust 后端与 Win32 底层优化**：
+  - `Cargo.toml` Release 配置启用 `lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`。
+  - 启动阶段缓存 `store.json` 供首次 `load_store` 复用；`load_store`、`save_store`、`list_builtin_wallpapers`、`sync_system_wallpaper` 移至 `spawn_blocking` 并以 `store_io_lock` 串行化写入。
+  - 光标穿透线程改为 `Condvar` 休眠（无需动态穿透时 0 唤醒/秒）+ 活跃 40ms / 空闲 100ms 自适应轮询，热路径零分配评估并支持退出信号；`set_click_through` 样式未变时提前返回并降低日志级别；内置壁纸扫描优先读取 `entry.file_type()` 并使用 `sort_by_cached_key`。
+
 ## [0.5.1] - 2026-12-24
 
 修复静态/动态壁纸遮挡桌面图标的问题，改为双窗口分层渲染并加入智能鼠标穿透。

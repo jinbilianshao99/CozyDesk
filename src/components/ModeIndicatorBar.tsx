@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { motion } from "framer-motion";
 import {
   CheckCircle2,
@@ -15,31 +16,43 @@ import {
 import { useDesktopStore } from "../stores/desktopStore";
 import { useJournalStore } from "../stores/journalStore";
 
-export function ModeIndicatorBar() {
-  const {
-    clickThrough,
-    layoutLocked,
-    particlesEnabled,
-    isFullscreenPaused,
-    isTauri,
-    isSyncing,
-    errorMessage,
-    lastActionText,
-    toggleClickThrough,
-    toggleLayoutLocked,
-    setSettingsOpen,
-    reapplyDesktopBottom,
-    clearError,
-  } = useDesktopStore();
+export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
+  const clickThrough = useDesktopStore((state) => state.clickThrough);
+  const layoutLocked = useDesktopStore((state) => state.layoutLocked);
+  const particlesEnabled = useDesktopStore((state) => state.particlesEnabled);
+  const isFullscreenPaused = useDesktopStore(
+    (state) => state.isFullscreenPaused,
+  );
+  const isTauri = useDesktopStore((state) => state.isTauri);
+  const isSyncing = useDesktopStore((state) => state.isSyncing);
+  const errorMessage = useDesktopStore((state) => state.errorMessage);
+  const lastActionText = useDesktopStore((state) => state.lastActionText);
+  const toggleClickThrough = useDesktopStore(
+    (state) => state.toggleClickThrough,
+  );
+  const toggleLayoutLocked = useDesktopStore(
+    (state) => state.toggleLayoutLocked,
+  );
+  const setSettingsOpen = useDesktopStore((state) => state.setSettingsOpen);
+  const reapplyDesktopBottom = useDesktopStore(
+    (state) => state.reapplyDesktopBottom,
+  );
+  const clearError = useDesktopStore((state) => state.clearError);
 
   const saveStatus = useJournalStore((state) => state.saveStatus);
   const saveError = useJournalStore((state) => state.saveError);
-  const wallpaper = useJournalStore((state) => state.wallpaper);
-  const hasVideoWallpaper =
-    (wallpaper.mode === "builtin" && wallpaper.builtinType === "video") ||
-    (wallpaper.mode === "custom" && wallpaper.customKind === "video");
+  const pauseOnFullscreen = useJournalStore(
+    (state) => state.wallpaper.pauseOnFullscreen,
+  );
+  const hasVideoWallpaper = useJournalStore(
+    (state) =>
+      (state.wallpaper.mode === "builtin" &&
+        state.wallpaper.builtinType === "video") ||
+      (state.wallpaper.mode === "custom" &&
+        state.wallpaper.customKind === "video"),
+  );
   const showFullscreenSleepPill =
-    wallpaper.pauseOnFullscreen &&
+    pauseOnFullscreen &&
     isFullscreenPaused &&
     (particlesEnabled || hasVideoWallpaper);
 
@@ -205,4 +218,4 @@ export function ModeIndicatorBar() {
       )}
     </motion.header>
   );
-}
+});

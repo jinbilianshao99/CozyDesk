@@ -155,14 +155,6 @@ pub fn load_store(app: &AppHandle) -> Result<Option<Value>, DesktopError> {
     Ok(data)
 }
 
-/// Saves `%APPDATA%\CozyDesk\store.json` for the running Tauri application.
-pub fn save_store(app: &AppHandle, data: &Value) -> Result<(), DesktopError> {
-    let path = resolve_store_path(app)?;
-    save_store_to_path(&path, data)?;
-    tracing::debug!(path = %path.display(), "saved store.json");
-    Ok(())
-}
-
 /// Strictly loads and validates a user-chosen JSON backup file without mutating
 /// or deleting the source file when invalid.
 pub fn load_backup_from_path(path: &Path) -> Result<Value, DesktopError> {

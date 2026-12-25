@@ -1,10 +1,8 @@
-import { memo, useCallback, useEffect, useState } from "react";
-import { Rnd } from "react-rnd";
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useState } from "react";
+import { Rnd, type RndDragCallback, type RndResizeCallback } from "react-rnd";
 import { Eye, EyeOff, GripHorizontal, Lock, RotateCcw } from "lucide-react";
 import { CalendarWidget } from "./widgets/CalendarWidget";
-import { CountdownWidget } from "./widgets/CountdownWidget";
 import { MemoWidget } from "./widgets/MemoWidget";
-import { PomodoroWidget } from "./widgets/PomodoroWidget";
 import { ProgressWidget } from "./widgets/ProgressWidget";
 import { TodoWidget } from "./widgets/TodoWidget";
 import { useDesktopStore } from "../stores/desktopStore";
@@ -19,6 +17,20 @@ import {
   type WidgetLayout,
 } from "../stores/journalStore";
 
+const LazyPomodoroWidget = lazy(() =>
+  import("./widgets/PomodoroWidget").then((m) => ({
+    default: m.PomodoroWidget,
+  })),
+);
+
+const LazyCountdownWidget = lazy(() =>
+  import("./widgets/CountdownWidget").then((m) => ({
+    default: m.CountdownWidget,
+  })),
+);
+
+const GRID_TUPLE: [number, number] = [GRID_SNAP, GRID_SNAP];
+
 function renderWidget(id: WidgetId) {
   switch (id) {
     case "calendar":
@@ -30,9 +42,17 @@ function renderWidget(id: WidgetId) {
     case "memo":
       return <MemoWidget />;
     case "pomodoro":
-      return <PomodoroWidget />;
+      return (
+        <Suspense fallback={null}>
+          <LazyPomodoroWidget />
+        </Suspense>
+      );
     case "countdown":
-      return <CountdownWidget />;
+      return (
+        <Suspense fallback={null}>
+          <LazyCountdownWidget />
+        </Suspense>
+      );
   }
 }
 
@@ -55,9 +75,39 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
   isTop,
   onActivate,
 }: RndWidgetSlotProps) {
-  const layout = useJournalStore((state) => state.layouts?.[id]) ?? fallbackLayout;
-  const updateWidgetLayout = useJournalStore((state) => state.updateWidgetLayout);
+  const layout =
+    useJournalStore((state) => state.layouts?.[id]) ?? fallbackLayout;
+  const updateWidgetLayout = useJournalStore(
+    (state) => state.updateWidgetLayout,
+  );
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
+
+  const handleMouseDown = useCallback(() => {
+    if (!isTop) {
+      onActivate(id);
+    }
+  }, [id, isTop, onActivate]);
+
+  const handleDragStop = useCallback<RndDragCallback>(
+    (_event, data) => {
+      updateWidgetLayout(id, { x: data.x, y: data.y });
+      recordInteraction(`排版：移动 ${WIDGET_LABELS[id]}`);
+    },
+    [id, updateWidgetLayout, recordInteraction],
+  );
+
+  const handleResizeStop = useCallback<RndResizeCallback>(
+    (_event, _dir, ref, _delta, position) => {
+      updateWidgetLayout(id, {
+        x: position.x,
+        y: position.y,
+        w: ref.offsetWidth,
+        h: ref.offsetHeight,
+      });
+      recordInteraction(`排版：缩放 ${WIDGET_LABELS[id]}`);
+    },
+    [id, updateWidgetLayout, recordInteraction],
+  );
 
   if (!layout.visible) return null;
 
@@ -72,8 +122,8 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
   return (
     <Rnd
       bounds="parent"
-      dragGrid={[GRID_SNAP, GRID_SNAP]}
-      resizeGrid={[GRID_SNAP, GRID_SNAP]}
+      dragGrid={GRID_TUPLE}
+      resizeGrid={GRID_TUPLE}
       minWidth={WIDGET_MIN_SIZE[id].w}
       minHeight={WIDGET_MIN_SIZE[id].h}
       size={{ width: w, height: h }}
@@ -85,20 +135,9 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
         zIndex: isTop ? 28 : 22,
         pointerEvents: "auto",
       }}
-      onMouseDown={() => onActivate(id)}
-      onDragStop={(_event, data) => {
-        updateWidgetLayout(id, { x: data.x, y: data.y });
-        recordInteraction(`排版：移动 ${WIDGET_LABELS[id]}`);
-      }}
-      onResizeStop={(_event, _dir, ref, _delta, position) => {
-        updateWidgetLayout(id, {
-          x: position.x,
-          y: position.y,
-          w: ref.offsetWidth,
-          h: ref.offsetHeight,
-        });
-        recordInteraction(`排版：缩放 ${WIDGET_LABELS[id]}`);
-      }}
+      onMouseDown={handleMouseDown}
+      onDragStop={handleDragStop}
+      onResizeStop={handleResizeStop}
     >
       <div
         data-cozy-interactive="true"
@@ -176,7 +215,7 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
   );
 });
 
-export function WidgetCanvas() {
+export const WidgetCanvas = memo(function WidgetCanvas() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const toggleLayoutLocked = useDesktopStore(
     (state) => state.toggleLayoutLocked,
@@ -192,7 +231,9 @@ export function WidgetCanvas() {
 
   // Only re-render shell when visibility set changes.
   const visibilityKey = useJournalStore((state) =>
-    ALL_WIDGET_IDS.map((id) => (state.layouts?.[id]?.visible ?? true ? "1" : "0")).join(""),
+    ALL_WIDGET_IDS.map((id) =>
+      (state.layouts?.[id]?.visible ?? true) ? "1" : "0",
+    ).join(""),
   );
 
   const [viewport, setViewport] = useState(() => ({
@@ -203,18 +244,31 @@ export function WidgetCanvas() {
 
   useEffect(() => {
     ensureLayouts(window.innerWidth, window.innerHeight);
+    let rafId = 0;
     const onResize = () => {
-      setViewport({ w: window.innerWidth, h: window.innerHeight });
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        setViewport((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      });
     };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", onResize);
+    };
   }, [ensureLayouts]);
 
   const handleActivate = useCallback((id: WidgetId) => {
     setActiveZId(id);
   }, []);
 
-  const fallbackLayouts = computeDefaultLayouts(viewport.w, viewport.h);
+  const fallbackLayouts = useMemo(
+    () => computeDefaultLayouts(viewport.w, viewport.h),
+    [viewport.w, viewport.h],
+  );
   const storedLayouts = useJournalStore.getState().layouts;
   const hiddenWidgets = ALL_WIDGET_IDS.filter(
     (id) => !(storedLayouts?.[id]?.visible ?? fallbackLayouts[id].visible),
@@ -308,4 +362,4 @@ export function WidgetCanvas() {
       )}
     </div>
   );
-}
+});

@@ -1,10 +1,55 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, ListTodo, Plus, Trash2 } from "lucide-react";
 import { JournalCard } from "../JournalCard";
 import { PineconeSticker } from "../HandDrawnStickers";
 import { useDesktopStore } from "../../stores/desktopStore";
 import { useJournalStore, type TodoTab } from "../../stores/journalStore";
+
+const TodoQuickInput = memo(function TodoQuickInput({
+  activeTab,
+  onAdd,
+}: {
+  activeTab: TodoTab;
+  onAdd: (text: string) => void;
+}) {
+  const [inputText, setInputText] = useState("");
+
+  const handleAdd = () => {
+    const trimmed = inputText.trim();
+    if (!trimmed) return;
+    onAdd(trimmed);
+    setInputText("");
+  };
+
+  return (
+    <div className="flex items-center gap-1.5 shrink-0">
+      <input
+        type="text"
+        maxLength={60}
+        value={inputText}
+        onChange={(e) => setInputText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") handleAdd();
+        }}
+        placeholder={
+          activeTab === "today"
+            ? "输入今日待办，回车添加..."
+            : "输入长期清单，回车添加..."
+        }
+        className="flex-1 min-w-0 rounded-xl bg-cozy-beige/55 border border-cozy-border px-2.5 py-1.5 text-xs text-cozy-cocoa placeholder:text-cozy-latte/85 focus:outline-none focus:border-cozy-peach select-text"
+      />
+      <button
+        type="button"
+        onClick={handleAdd}
+        aria-label="添加待办"
+        className="w-7 h-7 rounded-xl bg-cozy-peach hover:bg-cozy-coral text-cozy-paper flex items-center justify-center shadow-journal-sm transition-colors shrink-0"
+      >
+        <Plus className="w-4 h-4" />
+      </button>
+    </div>
+  );
+});
 
 export const TodoWidget = memo(function TodoWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
@@ -15,7 +60,6 @@ export const TodoWidget = memo(function TodoWidget() {
   const deleteTodo = useJournalStore((state) => state.deleteTodo);
 
   const [activeTab, setActiveTab] = useState<TodoTab>("today");
-  const [inputText, setInputText] = useState("");
 
   const counts = useMemo(
     () => ({
@@ -26,21 +70,26 @@ export const TodoWidget = memo(function TodoWidget() {
   );
 
   // Keep unchecked items at top (newest first), sink checked items to bottom.
-  const visibleTodos = useMemo(() => {
+  const { visibleTodos, completedCount } = useMemo(() => {
     const filtered = todos.filter((t) => t.category === activeTab);
-    return [...filtered].sort((a, b) => {
+    let done = 0;
+    for (const item of filtered) {
+      if (item.done) done += 1;
+    }
+    const sorted = filtered.sort((a, b) => {
       if (a.done !== b.done) return a.done ? 1 : -1;
       return b.createdAt - a.createdAt;
     });
+    return { visibleTodos: sorted, completedCount: done };
   }, [todos, activeTab]);
 
-  const handleAdd = () => {
-    const trimmed = inputText.trim();
-    if (!trimmed) return;
-    addTodo(trimmed, activeTab);
-    setInputText("");
-    recordInteraction("待办清单：新增事项");
-  };
+  const handleAdd = useCallback(
+    (text: string) => {
+      addTodo(text, activeTab);
+      recordInteraction("待办清单：新增事项");
+    },
+    [addTodo, activeTab, recordInteraction],
+  );
 
   return (
     <JournalCard
@@ -79,31 +128,7 @@ export const TodoWidget = memo(function TodoWidget() {
       }
     >
       {/* Top Quick Input */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        <input
-          type="text"
-          maxLength={60}
-          value={inputText}
-          onChange={(e) => setInputText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") handleAdd();
-          }}
-          placeholder={
-            activeTab === "today"
-              ? "输入今日待办，回车添加..."
-              : "输入长期清单，回车添加..."
-          }
-          className="flex-1 min-w-0 rounded-xl bg-cozy-beige/55 border border-cozy-border px-2.5 py-1.5 text-xs text-cozy-cocoa placeholder:text-cozy-latte/85 focus:outline-none focus:border-cozy-peach select-text"
-        />
-        <button
-          type="button"
-          onClick={handleAdd}
-          aria-label="添加待办"
-          className="w-7 h-7 rounded-xl bg-cozy-peach hover:bg-cozy-coral text-cozy-paper flex items-center justify-center shadow-journal-sm transition-colors shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-        </button>
-      </div>
+      <TodoQuickInput activeTab={activeTab} onAdd={handleAdd} />
 
       {/* Stationery Horizontal Ruled Paper List */}
       <div className="flex-1 min-h-0 overflow-y-auto rounded-xl bg-cozy-paper/65 border border-cozy-border/75 px-2.5 cozy-stationery-lines">
@@ -119,7 +144,7 @@ export const TodoWidget = memo(function TodoWidget() {
               {visibleTodos.map((item) => (
                 <motion.li
                   key={item.id}
-                  layout
+                  layout="position"
                   initial={{ opacity: 0, x: -8 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: 12 }}
@@ -178,8 +203,7 @@ export const TodoWidget = memo(function TodoWidget() {
       <div className="text-[10px] text-cozy-latte/90 px-0.5 shrink-0 flex items-center justify-between">
         <span>已完成项会自动沉底</span>
         <span>
-          共 {visibleTodos.length} 条 · 已完成{" "}
-          {visibleTodos.filter((t) => t.done).length} 条
+          共 {visibleTodos.length} 条 · 已完成 {completedCount} 条
         </span>
       </div>
     </JournalCard>

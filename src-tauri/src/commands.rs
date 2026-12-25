@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
@@ -76,16 +76,42 @@ pub fn reapply_desktop_bottom(app: AppHandle) -> Result<(), DesktopError> {
     Ok(())
 }
 
-/// Reads persisted CozyDesk journal data from `%APPDATA%\CozyDesk\store.json`.
+/// Reads persisted CozyDesk journal data from `%APPDATA%\CozyDesk\store.json`,
+/// serving the startup cached snapshot once to avoid duplicate disk I/O.
 #[tauri::command]
-pub fn load_store(app: AppHandle) -> Result<Option<Value>, DesktopError> {
-    storage::load_store(&app)
+pub async fn load_store(app: AppHandle) -> Result<Option<Value>, DesktopError> {
+    if let Some(cached) = app.state::<AppState>().take_initial_store_cache()? {
+        return Ok(Some(cached));
+    }
+
+    tauri::async_runtime::spawn_blocking(move || storage::load_store(&app))
+        .await
+        .map_err(|err| DesktopError::Storage {
+            operation: "load_spawn_blocking",
+            detail: err.to_string(),
+        })?
 }
 
-/// Writes CozyDesk journal data atomically to `%APPDATA%\CozyDesk\store.json`.
+/// Writes CozyDesk journal data atomically to `%APPDATA%\CozyDesk\store.json`
+/// off the main event-loop thread, serialized by `store_io_lock`.
 #[tauri::command]
-pub fn save_store(app: AppHandle, data: Value) -> Result<(), DesktopError> {
-    storage::save_store(&app, &data)
+pub async fn save_store(app: AppHandle, data: Value) -> Result<(), DesktopError> {
+    let state = app.state::<AppState>();
+    let _ = state.clear_initial_store_cache();
+    let io_lock = state.store_io_lock();
+    let path = storage::resolve_store_path(&app)?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = io_lock.lock().map_err(|_| DesktopError::StateLock)?;
+        storage::save_store_to_path(&path, &data)?;
+        tracing::debug!(path = %path.display(), "saved store.json");
+        Ok(())
+    })
+    .await
+    .map_err(|err| DesktopError::Storage {
+        operation: "save_spawn_blocking",
+        detail: err.to_string(),
+    })?
 }
 
 /// Opens a native file dialog to pick an image (PNG/JPG/WebP) or video (MP4/WebM)
@@ -109,16 +135,23 @@ pub async fn pick_and_import_wallpaper(
     })?
 }
 
-/// Scans the built-in `data/` directory and returns categorized static/video wallpapers.
+/// Scans the built-in `data/` directory off the main thread and returns categorized wallpapers.
 #[tauri::command]
-pub fn list_builtin_wallpapers(app: AppHandle) -> Result<Vec<BuiltinWallpaper>, DesktopError> {
-    wallpaper::list_builtin_wallpapers(&app)
+pub async fn list_builtin_wallpapers(
+    app: AppHandle,
+) -> Result<Vec<BuiltinWallpaper>, DesktopError> {
+    tauri::async_runtime::spawn_blocking(move || wallpaper::list_builtin_wallpapers(&app))
+        .await
+        .map_err(|err| DesktopError::Wallpaper {
+            operation: "list_builtin_spawn_blocking",
+            detail: err.to_string(),
+        })?
 }
 
 /// Synchronizes the Windows static desktop wallpaper to an imported or built-in image
-/// via `SystemParametersInfoW`.
+/// via `SystemParametersInfoW` off the main thread.
 #[tauri::command]
-pub fn sync_system_wallpaper(app: AppHandle, path: String) -> Result<(), DesktopError> {
+pub async fn sync_system_wallpaper(app: AppHandle, path: String) -> Result<(), DesktopError> {
     let mut allowed_dirs = Vec::new();
     if let Ok(managed_dir) = wallpaper::resolve_wallpapers_dir(&app) {
         allowed_dirs.push(managed_dir);
@@ -126,8 +159,17 @@ pub fn sync_system_wallpaper(app: AppHandle, path: String) -> Result<(), Desktop
     if let Some(builtin_dir) = wallpaper::resolve_builtin_wallpapers_dir(&app) {
         allowed_dirs.push(builtin_dir);
     }
-    let validated = wallpaper::validate_allowed_wallpaper_path(Path::new(&path), &allowed_dirs)?;
-    win_desktop::set_system_wallpaper(&validated)
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let validated =
+            wallpaper::validate_allowed_wallpaper_path(Path::new(&path), &allowed_dirs)?;
+        win_desktop::set_system_wallpaper(&validated)
+    })
+    .await
+    .map_err(|err| DesktopError::Wallpaper {
+        operation: "sync_system_spawn_blocking",
+        detail: err.to_string(),
+    })?
 }
 
 /// Queries whether CozyDesk is configured to launch automatically at login.
@@ -199,12 +241,16 @@ pub async fn export_store_backup(data: Value) -> Result<Option<String>, DesktopE
 /// `%APPDATA%\CozyDesk\store.json`, and returns the parsed object.
 #[tauri::command]
 pub async fn import_store_backup(app: AppHandle) -> Result<Option<Value>, DesktopError> {
+    let state = app.state::<AppState>();
+    let _ = state.clear_initial_store_cache();
+    let io_lock = state.store_io_lock();
     let store_path = storage::resolve_store_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let Some(source_path) = storage::pick_backup_import_dialog()? else {
             return Ok(None);
         };
         let parsed = storage::load_backup_from_path(&source_path)?;
+        let _guard = io_lock.lock().map_err(|_| DesktopError::StateLock)?;
         storage::save_store_to_path(&store_path, &parsed)?;
         Ok(Some(parsed))
     })

@@ -119,7 +119,23 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     set({ builtinWallpapersLoading: true });
     try {
       const list = await listBuiltinWallpapers();
-      set({ builtinWallpapers: list });
+      const prevList = get().builtinWallpapers;
+      const unchanged =
+        prevList.length === list.length &&
+        prevList.every((prevItem, idx) => {
+          const nextItem = list[idx];
+          return (
+            prevItem.id === nextItem.id &&
+            prevItem.path === nextItem.path &&
+            prevItem.name === nextItem.name &&
+            prevItem.type === nextItem.type &&
+            prevItem.fileName === nextItem.fileName &&
+            prevItem.canSyncSystem === nextItem.canSyncSystem
+          );
+        });
+      if (!unchanged) {
+        set({ builtinWallpapers: list });
+      }
 
       if (isTauriRuntime()) {
         const journal = useJournalStore.getState();

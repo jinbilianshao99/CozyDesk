@@ -7,12 +7,43 @@ export default defineConfig(() => ({
   plugins: [react()],
   clearScreen: false,
   build: {
+    target: ["es2022", "chrome110"],
     rollupOptions: {
       output: {
-        manualChunks: {
-          "vendor-react": ["react", "react-dom", "react-rnd", "zustand"],
-          "vendor-motion": ["framer-motion"],
-          "vendor-lunar": ["lunar-javascript"],
+        manualChunks(id) {
+          if (id.includes("commonjsHelpers")) {
+            return "vendor-react";
+          }
+          if (!id.includes("node_modules")) {
+            return undefined;
+          }
+          if (
+            id.includes("/node_modules/react/") ||
+            id.includes("/node_modules/react-dom/") ||
+            id.includes("/node_modules/scheduler/")
+          ) {
+            return "vendor-react";
+          }
+          if (
+            id.includes("/node_modules/react-rnd/") ||
+            id.includes("/node_modules/react-draggable/") ||
+            id.includes("/node_modules/re-resizable/") ||
+            id.includes("/node_modules/zustand/") ||
+            id.includes("/node_modules/use-sync-external-store/")
+          ) {
+            return "vendor-widgets";
+          }
+          if (
+            id.includes("/node_modules/framer-motion/") ||
+            id.includes("/node_modules/motion-dom/") ||
+            id.includes("/node_modules/motion-utils/")
+          ) {
+            return "vendor-motion";
+          }
+          if (id.includes("/node_modules/lunar-javascript/")) {
+            return "vendor-lunar";
+          }
+          return undefined;
         },
       },
     },

@@ -41,13 +41,16 @@ pub fn run() {
             // right visibility and avoids flashing opaque cream over native transparent mode.
             let initial_is_transparent = match storage::load_store(app.handle()) {
                 Ok(Some(store)) => {
-                    if let Some(wp) = store.get("wallpaper").cloned() {
+                    let app_state = app.state::<AppState>();
+                    let transparent = if let Some(wp) = store.get("wallpaper").cloned() {
                         let transparent = state::is_wallpaper_mode_transparent(Some(&wp));
-                        let _ = app.state::<AppState>().set_wallpaper_state(wp);
+                        let _ = app_state.set_wallpaper_state(wp);
                         transparent
                     } else {
                         false
-                    }
+                    };
+                    let _ = app_state.set_initial_store_cache(store);
+                    transparent
                 }
                 _ => false,
             };
@@ -126,10 +129,11 @@ pub fn run() {
     };
 
     app.run(|app_handle, event| {
-        if let tauri::RunEvent::Exit = event
-            && let Some(wp_window) = app_handle.get_webview_window(WALLPAPER_WINDOW_LABEL)
-        {
-            win_desktop::detach_wallpaper_layer(&wp_window);
+        if let tauri::RunEvent::Exit = event {
+            app_handle.state::<AppState>().signal_shutdown();
+            if let Some(wp_window) = app_handle.get_webview_window(WALLPAPER_WINDOW_LABEL) {
+                win_desktop::detach_wallpaper_layer(&wp_window);
+            }
         }
     });
 }

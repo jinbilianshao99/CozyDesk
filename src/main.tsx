@@ -1,8 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/globals.css";
-import App from "./App";
-import WallpaperWindowApp from "./WallpaperWindowApp";
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
@@ -13,6 +11,26 @@ const isWallpaperWindow =
   typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).get("window") === "wallpaper";
 
-createRoot(rootEl).render(
-  <StrictMode>{isWallpaperWindow ? <WallpaperWindowApp /> : <App />}</StrictMode>,
-);
+const root = createRoot(rootEl);
+
+async function mount() {
+  if (isWallpaperWindow) {
+    const { default: WallpaperWindowApp } = await import(
+      "./WallpaperWindowApp"
+    );
+    root.render(
+      <StrictMode>
+        <WallpaperWindowApp />
+      </StrictMode>,
+    );
+  } else {
+    const { default: App } = await import("./App");
+    root.render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+  }
+}
+
+void mount();
