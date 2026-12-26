@@ -1,10 +1,10 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, ListTodo, Plus, Trash2 } from "lucide-react";
 import { JournalCard } from "../JournalCard";
 import { PineconeSticker } from "../HandDrawnStickers";
 import { useDesktopStore } from "../../stores/desktopStore";
-import { useJournalStore, type TodoTab } from "../../stores/journalStore";
+import { useJournalStore, type TodoItem, type TodoTab } from "../../stores/journalStore";
 
 const TodoQuickInput = memo(function TodoQuickInput({
   activeTab,
@@ -51,36 +51,161 @@ const TodoQuickInput = memo(function TodoQuickInput({
   );
 });
 
+const ROW_HEIGHT = 34; // Matches the ruled paper in globals.css.
+const OVERSCAN = 6;
+const WINDOW_THRESHOLD = 100;
+const rowClass = "group flex items-center justify-between gap-2";
+
+const TodoActions = memo(function TodoActions({ item }: { item: TodoItem }) {
+  const toggleTodo = useJournalStore((state) => state.toggleTodo);
+  const deleteTodo = useJournalStore((state) => state.deleteTodo);
+  const recordInteraction = useDesktopStore((state) => state.recordInteraction);
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-pressed={item.done}
+        onClick={() => {
+          toggleTodo(item.id);
+          recordInteraction("待办清单：切换完成状态");
+        }}
+        className="flex items-center gap-2 min-w-0 flex-1 text-left"
+      >
+        <span
+          className={`w-[18px] h-[18px] rounded-[6px] border-[1.5px] flex items-center justify-center shrink-0 transition-all ${
+            item.done
+              ? "bg-cozy-peach border-cozy-peach text-cozy-paper"
+              : "bg-cozy-paper border-cozy-border group-hover:border-cozy-peach"
+          }`}
+        >
+          {item.done && (
+            <Check className="w-3 h-3" strokeWidth={3} />
+          )}
+        </span>
+        <span
+          className={`text-xs truncate transition-colors ${
+            item.done
+              ? "line-through text-cozy-latte/80"
+              : "text-cozy-cocoa font-medium"
+          }`}
+          title={item.text}
+        >
+          {item.text}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          deleteTodo(item.id);
+          recordInteraction("待办清单：删除事项");
+        }}
+        aria-label={`删除 ${item.text}`}
+        className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 w-5 h-5 rounded-md hover:bg-cozy-coral/15 text-cozy-latte hover:text-cozy-coral flex items-center justify-center transition-opacity shrink-0"
+      >
+        <Trash2 className="w-3 h-3" />
+      </button>
+    </>
+  );
+});
+
+function TodoList({ todos, tab }: { todos: TodoItem[]; tab: TodoTab }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const windowed = todos.length > WINDOW_THRESHOLD;
+  const [range, setRange] = useState({ start: 0, end: 0 });
+
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el || !windowed) return;
+    const measure = () => {
+      const start = Math.max(0, Math.floor(el.scrollTop / ROW_HEIGHT) - OVERSCAN);
+      const end = Math.min(
+        todos.length,
+        Math.ceil((el.scrollTop + el.clientHeight) / ROW_HEIGHT) + OVERSCAN,
+      );
+      setRange((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
+  }, [windowed, todos.length]);
+
+  return (
+    <div ref={viewport} className="flex-1 min-h-0 overflow-y-auto rounded-xl bg-cozy-paper/65 border border-cozy-border/75 px-2.5 cozy-stationery-lines">
+      {todos.length === 0 ? (
+        <div className="h-[102px] flex items-center justify-center text-xs text-cozy-latte">
+          {tab === "today" ? "今日待办清空啦，享受温暖时光" : "暂无长期清单事项"}
+        </div>
+      ) : windowed ? (
+        <ul
+          style={{
+            height: todos.length * ROW_HEIGHT,
+            paddingTop: range.start * ROW_HEIGHT,
+            overflowAnchor: "none",
+          }}
+        >
+          {todos.slice(range.start, range.end).map((item, index) => (
+            <li
+              key={item.id}
+              className={rowClass}
+              style={{ height: ROW_HEIGHT }}
+              aria-posinset={range.start + index + 1}
+              aria-setsize={todos.length}
+            >
+              <TodoActions item={item} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul>
+          <AnimatePresence initial={false}>
+            {todos.map((item) => (
+              <motion.li
+                key={item.id}
+                layout="position"
+                initial={{ opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 12 }}
+                transition={{ type: "spring", stiffness: 360, damping: 28 }}
+                className={rowClass}
+                style={{ height: ROW_HEIGHT }}
+              >
+                <TodoActions item={item} />
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export const TodoWidget = memo(function TodoWidget() {
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
   const todos = useJournalStore((state) => state.todos);
   const addTodo = useJournalStore((state) => state.addTodo);
-  const toggleTodo = useJournalStore((state) => state.toggleTodo);
-  const deleteTodo = useJournalStore((state) => state.deleteTodo);
 
   const [activeTab, setActiveTab] = useState<TodoTab>("today");
 
-  const counts = useMemo(
-    () => ({
-      today: todos.filter((t) => t.category === "today" && !t.done).length,
-      longterm: todos.filter((t) => t.category === "longterm" && !t.done).length,
-    }),
-    [todos],
-  );
-
-  // Keep unchecked items at top (newest first), sink checked items to bottom.
-  const { visibleTodos, completedCount } = useMemo(() => {
-    const filtered = todos.filter((t) => t.category === activeTab);
-    let done = 0;
-    for (const item of filtered) {
-      if (item.done) done += 1;
+  const { counts, visibleTodos, completedCount } = useMemo(() => {
+    const counts = { today: 0, longterm: 0 };
+    const visibleTodos: TodoItem[] = [];
+    for (const item of todos) {
+      if (!item.done) counts[item.category]++;
+      if (item.category === activeTab) visibleTodos.push(item);
     }
-    const sorted = filtered.sort((a, b) => {
-      if (a.done !== b.done) return a.done ? 1 : -1;
-      return b.createdAt - a.createdAt;
-    });
-    return { visibleTodos: sorted, completedCount: done };
+    // Imported lists need not be ordered by creation date.
+    visibleTodos.sort((a, b) => Number(a.done) - Number(b.done) || b.createdAt - a.createdAt);
+    return { counts, visibleTodos, completedCount: visibleTodos.length - counts[activeTab] };
   }, [todos, activeTab]);
 
   const handleAdd = useCallback(
@@ -130,75 +255,7 @@ export const TodoWidget = memo(function TodoWidget() {
       {/* Top Quick Input */}
       <TodoQuickInput activeTab={activeTab} onAdd={handleAdd} />
 
-      {/* Stationery Horizontal Ruled Paper List */}
-      <div className="flex-1 min-h-0 overflow-y-auto rounded-xl bg-cozy-paper/65 border border-cozy-border/75 px-2.5 cozy-stationery-lines">
-        {visibleTodos.length === 0 ? (
-          <div className="h-[102px] flex items-center justify-center text-xs text-cozy-latte">
-            {activeTab === "today"
-              ? "今日待办清空啦，享受温暖时光"
-              : "暂无长期清单事项"}
-          </div>
-        ) : (
-          <ul>
-            <AnimatePresence initial={false}>
-              {visibleTodos.map((item) => (
-                <motion.li
-                  key={item.id}
-                  layout="position"
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 12 }}
-                  transition={{ type: "spring", stiffness: 360, damping: 28 }}
-                  className="group h-[34px] flex items-center justify-between gap-2"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toggleTodo(item.id);
-                      recordInteraction("待办清单：切换完成状态");
-                    }}
-                    className="flex items-center gap-2 min-w-0 flex-1 text-left"
-                  >
-                    <span
-                      className={`w-[18px] h-[18px] rounded-[6px] border-[1.5px] flex items-center justify-center shrink-0 transition-all ${
-                        item.done
-                          ? "bg-cozy-peach border-cozy-peach text-cozy-paper"
-                          : "bg-cozy-paper border-cozy-border group-hover:border-cozy-peach"
-                      }`}
-                    >
-                      {item.done && (
-                        <Check className="w-3 h-3" strokeWidth={3} />
-                      )}
-                    </span>
-                    <span
-                      className={`text-xs truncate transition-colors ${
-                        item.done
-                          ? "line-through text-cozy-latte/80"
-                          : "text-cozy-cocoa font-medium"
-                      }`}
-                      title={item.text}
-                    >
-                      {item.text}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      deleteTodo(item.id);
-                      recordInteraction("待办清单：删除事项");
-                    }}
-                    aria-label={`删除 ${item.text}`}
-                    className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 w-5 h-5 rounded-md hover:bg-cozy-coral/15 text-cozy-latte hover:text-cozy-coral flex items-center justify-center transition-opacity shrink-0"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </motion.li>
-              ))}
-            </AnimatePresence>
-          </ul>
-        )}
-      </div>
+      <TodoList key={activeTab} todos={visibleTodos} tab={activeTab} />
 
       <div className="text-[10px] text-cozy-latte/90 px-0.5 shrink-0 flex items-center justify-between">
         <span>已完成项会自动沉底</span>

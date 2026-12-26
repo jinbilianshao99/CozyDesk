@@ -1,4 +1,4 @@
-# CozyDesk（暖系手账桌面） v0.5.4
+# CozyDesk（暖系手账桌面） v0.5.6
 
 常驻 Windows 桌面底层的“奶油粉棕手绘手账风”桌面效率与动态壁纸应用（基于 Tauri v2 + Rust Win32 API + React 18）。
 
@@ -27,25 +27,49 @@
 - **开机自启与数据备份**：集成 `tauri-plugin-autostart` 开机自动启动开关、一键导出/导入 JSON 备份恢复。
 - **交互式使用教程与功能引导**：首次安装自动弹出 6 步可视化新手演示（桌面真实区域聚光灯高亮 + 印章/待办/星级/便签微演示 + 实操按钮），内置「功能速查 & 常见问题」（含穿透模式说明：开启穿透后桌面所有选项均无法选中，需在右下角状态栏右键本软件图标选择「关闭穿透模式」才可修改），可随时从顶部状态栏、设置面板或系统托盘再次打开。
 
+## 运行与恢复
+
+Windows x64 需要 WebView2。源码开发需要 Node.js 20 或更高版本、Rust stable（MSVC，项目声明最低 1.92）以及 Visual Studio C++ 构建工具和 Windows SDK。在仓库根目录执行 `npm ci`，然后执行 `npm run tauri dev`。仅预览前端可用 `npm run dev`，浏览器预览数据与桌面版分开保存。
+
+隐藏月历后，下次启动会跳过农历库。单个标签页超过 100 条待办时，列表按滚动位置加载附近的行，保留完成项沉底排序。内置壁纸模式会在启动时检查文件路径，其他模式在打开壁纸设置时扫描图库。
+
+月历、每日语录和倒数日共用本地日期，在午夜、窗口重新可见或获得焦点时更新。手动查看其他月份会保留当前位置，点击“回到今天”可恢复跟随。跨天不会删除待办或覆盖自定义语录。
+
+### 保存与退出
+
+同一数据目录只允许一个 0.5.6 实例运行。请先退出旧版再升级。正常退出请使用托盘“退出应用”或关闭主窗口，程序会等待手账写入完成。若写入失败，可“重试并退出”，或“继续编辑”后在设置中导出当前内容。选择“放弃更改并退出”会丢失未保存的内容。强制结束进程、断电和系统强制关机无法保证完成最后一次保存。
+
+### 恢复备份
+
+打开“壁纸与设置 → 组件与系统 → 导入 JSON 恢复”，选中 CozyDesk 导出的备份，核对待办、便签和计划数量后确认替换。导入不包含图片和视频文件。选择“恢复导入前的数据”可撤销最近一次导入，再次恢复会更新同一个恢复点。桌面版继续支持旧版带缩进的版本 1 手账，写入和导出采用紧凑 JSON。
+
+桌面版数据位于 `%APPDATA%\CozyDesk\`，请妥善保管以下包含个人信息的本地文件。
+
+| 文件 | 用途 |
+| --- | --- |
+| `store.json` | 当前手账，上限 10 MiB。读取失败时暂停编辑，排除大小或权限问题后点击“重新读取”。 |
+| `store.before-import.json` | 上一次确认替换之前的手账。无法保存恢复点时取消导入。 |
+| `store.last-good.json` | 正常退出后保存的最近一份通过校验的快照，写入失败时可能仍为较早版本。 |
+| `store.json.corrupt.*.bak` | 损坏的 JSON 原文。解析失败或根节点并非对象时，先保留原文，再从可用退出快照恢复。没有可用快照时使用初始状态并提示手动导入。 |
+
+这些快照与手账保存在同一个目录中。请另行导出重要数据，以防设备或磁盘损坏。
+
 ## 打包发布（Windows NSIS `.exe` / WiX `.msi`）
 
 已配置 `src-tauri/tauri.conf.json` 的 `bundle` 参数（图标、简体中文安装向导、`currentUser` 安装模式、自动引导 WebView2 Runtime）：
 
 ```powershell
-# 进入项目目录
-cd e:\Code\rust\cozydesk
-
-# 安装依赖（首次）
-npm install
+# 在项目根目录安装锁定的依赖
+npm ci
 
 # 一键构建 Windows 安装包（.exe + .msi）
 npm run tauri build
 ```
 
 打包产物位于：
-- NSIS 安装包：`src-tauri/target/release/bundle/nsis/CozyDesk_0.5.4_x64-setup.exe`
-- MSI 安装包：`src-tauri/target/release/bundle/msi/CozyDesk_0.5.4_x64_zh-CN.msi`
-- 绿色免安装主程序：`src-tauri/target/release/cozydesk.exe`
+- NSIS 安装包 `src-tauri/target/release/bundle/nsis/CozyDesk_0.5.6_x64-setup.exe`
+- MSI 安装包 `src-tauri/target/release/bundle/msi/CozyDesk_0.5.6_x64_zh-CN.msi`
+- 主程序 `src-tauri/target/release/cozydesk.exe`。单独分发时需将仓库的 `data/` 目录与主程序放在一起以使用内置壁纸。
 
 **打包注意事项**：
 1. 首次运行 `npm run tauri build` 时，Tauri CLI 会自动下载 NSIS 与 WiX 工具链到 `%LOCALAPPDATA%\tauri`（需联网）。
@@ -56,14 +80,23 @@ npm run tauri build
 
 ## 质量检查命令
 
+浏览器回归测试使用本机 Microsoft Edge，已安装 Chrome 时也可以通过 PowerShell 设置 `$env:BROWSER_CHANNEL = "chrome"`。性能对比与验证范围见 [审查报告](docs/TEST_REPORT.md)。
+
 ```powershell
-npx tsc --noEmit
-npm run build
+npm test
 
 cd src-tauri
 cargo fmt --all -- --check
 cargo check --all-targets --locked
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
+cargo test --release --locked --lib benchmark_store_save -- --ignored --nocapture
 cargo build --release --locked
+```
+
+在 Windows 上关闭日常使用的 CozyDesk 后，从项目根目录用 PowerShell 7.4 或更高版本运行以下命令。测试会用独立目录启动打包后的程序，检查重复启动、正常退出和损坏恢复。测试数据保留在 `src-tauri/target/smoke-*`，不会覆盖个人手账。
+
+```powershell
+npm run tauri build -- --ci
+./tests/windows-smoke.ps1
 ```

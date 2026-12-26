@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { HolidayUtil, Solar } from "lunar-javascript";
 import { JournalCard } from "../JournalCard";
+import { useLocalDay } from "../../lib/localDay";
 import {
   CALENDAR_STAMPS,
   CalendarStampSvg,
@@ -60,8 +61,7 @@ function toDateKey(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-function buildCalendarGrid(year: number, month: number): CalendarDayCell[] {
-  const today = new Date();
+function buildCalendarGrid(year: number, month: number, today: Date): CalendarDayCell[] {
   const todayKey = toDateKey(
     today.getFullYear(),
     today.getMonth() + 1,
@@ -318,13 +318,15 @@ export const CalendarWidget = memo(function CalendarWidget() {
     (state) => state.clearCalendarCheckIn,
   );
 
-  const [viewYear, setViewYear] = useState(() => new Date().getFullYear());
-  const [viewMonth, setViewMonth] = useState(() => new Date().getMonth() + 1);
+  const today = useLocalDay();
+  const [browsing, setBrowsing] = useState<Date | null>(null);
+  const viewYear = (browsing ?? today).getFullYear();
+  const viewMonth = (browsing ?? today).getMonth() + 1;
   const [selectedCell, setSelectedCell] = useState<CalendarDayCell | null>(null);
 
   const cells = useMemo(
-    () => buildCalendarGrid(viewYear, viewMonth),
-    [viewYear, viewMonth],
+    () => buildCalendarGrid(viewYear, viewMonth, today),
+    [viewYear, viewMonth, today],
   );
   const rowCount = cells.length === 42 ? 6 : 5;
 
@@ -339,32 +341,17 @@ export const CalendarWidget = memo(function CalendarWidget() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedCell]);
 
-  const handlePrevMonth = () => {
-    if (viewMonth === 1) {
-      setViewYear((y) => y - 1);
-      setViewMonth(12);
-    } else {
-      setViewMonth((m) => m - 1);
-    }
+  const changeMonth = (step: -1 | 1) => {
+    const next = new Date(viewYear, viewMonth - 1 + step, 1);
+    const current = next.getFullYear() === today.getFullYear() &&
+      next.getMonth() === today.getMonth();
+    setBrowsing(current ? null : next);
     setSelectedCell(null);
-    recordInteraction("月历：切换至上一月");
-  };
-
-  const handleNextMonth = () => {
-    if (viewMonth === 12) {
-      setViewYear((y) => y + 1);
-      setViewMonth(1);
-    } else {
-      setViewMonth((m) => m + 1);
-    }
-    setSelectedCell(null);
-    recordInteraction("月历：切换至下一月");
+    recordInteraction(step === 1 ? "月历：切换至下一月" : "月历：切换至上一月");
   };
 
   const handleGoToday = () => {
-    const today = new Date();
-    setViewYear(today.getFullYear());
-    setViewMonth(today.getMonth() + 1);
+    setBrowsing(null);
     setSelectedCell(null);
     recordInteraction("月历：回到今天");
   };
@@ -409,7 +396,7 @@ export const CalendarWidget = memo(function CalendarWidget() {
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={handlePrevMonth}
+            onClick={() => changeMonth(-1)}
             aria-label="上一月"
             className="w-6 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/70 border border-cozy-border flex items-center justify-center text-cozy-cocoa transition-colors"
           >
@@ -417,7 +404,7 @@ export const CalendarWidget = memo(function CalendarWidget() {
           </button>
           <button
             type="button"
-            onClick={handleNextMonth}
+            onClick={() => changeMonth(1)}
             aria-label="下一月"
             className="w-6 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/70 border border-cozy-border flex items-center justify-center text-cozy-cocoa transition-colors"
           >
@@ -514,6 +501,7 @@ export const CalendarWidget = memo(function CalendarWidget() {
           return (
             <button
               key={cell.dateKey}
+              aria-current={cell.isToday ? "date" : undefined}
               type="button"
               onClick={() => openCheckIn(cell)}
               title={[

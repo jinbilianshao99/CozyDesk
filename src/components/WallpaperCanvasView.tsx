@@ -199,7 +199,9 @@ export const WallpaperCanvasView = memo(function WallpaperCanvasView({
       }
     };
 
-    if (!shouldRun()) {
+    // A wallpaper WebView can start hidden. Keep the visibility listener alive
+    // until it becomes visible, without allocating a full-screen backing store.
+    if (!particlesEnabled || effectiveFullscreenPaused) {
       releaseCanvasBacking();
       return;
     }
@@ -225,7 +227,6 @@ export const WallpaperCanvasView = memo(function WallpaperCanvasView({
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     };
 
-    resize();
     const particles = createParticles(width, height, particleStyle);
 
     const stopTimers = () => {
@@ -375,7 +376,7 @@ export const WallpaperCanvasView = memo(function WallpaperCanvasView({
 
     window.addEventListener("resize", handleResize);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    rafId = window.requestAnimationFrame(drawFrame);
+    handleVisibilityChange();
 
     return () => {
       active = false;

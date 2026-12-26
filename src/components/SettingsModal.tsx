@@ -36,6 +36,7 @@ import {
   WIDGET_LABELS,
   computeDefaultLayouts,
   useJournalStore,
+  type JournalStoreData,
   type ParticleStyle,
   type WallpaperPresetId,
 } from "../stores/journalStore";
@@ -239,6 +240,12 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
   );
 
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<JournalStoreData | null>(null);
+  const previewDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (preview) previewDialog.current?.showModal();
+    else previewDialog.current?.close();
+  }, [preview]);
   const [autostart, setAutostart] = useState(false);
   const [builtinFilter, setBuiltinFilter] = useState<BuiltinFilter>("all");
   const [feedback, setFeedback] = useState<{
@@ -248,7 +255,7 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !previewDialog.current?.open) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
 
@@ -256,11 +263,16 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
       void fetchAutostartEnabled()
         .then(setAutostart)
         .catch(() => {});
-      void refreshBuiltinWallpapers();
     }
 
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, isTauri, refreshBuiltinWallpapers]);
+  }, [onClose, isTauri]);
+
+  useEffect(() => {
+    if (isTauri && settingsTab === "wallpaper") {
+      void refreshBuiltinWallpapers();
+    }
+  }, [isTauri, settingsTab, refreshBuiltinWallpapers]);
 
   const staticPosterMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -424,18 +436,29 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const handleImportBackup = async () => {
+  const handleImportBackup = async (undo = false) => {
     setBusy(true);
     setFeedback(null);
     try {
-      const imported = await importStoreBackup<unknown>();
-      if (imported === null) return;
-      applyImportedBackup(imported);
-      setFeedback({ kind: "ok", text: "已成功恢复 JSON 备份并同步至本地" });
+      setPreview(await importStoreBackup<JournalStoreData>(undo));
+    } catch (error) {
+      setFeedback({ kind: "err", text: `读取备份失败：${String(error)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!preview || busy) return;
+    setBusy(true);
+    try {
+      await applyImportedBackup(preview);
+      setFeedback({ kind: "ok", text: "手账已恢复。如需撤销，请选择「恢复导入前的数据」。" });
       recordInteraction("设置：导入 JSON 恢复");
     } catch (error) {
       setFeedback({ kind: "err", text: `导入备份失败：${String(error)}` });
     } finally {
+      setPreview(null);
       setBusy(false);
     }
   };
@@ -984,11 +1007,48 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                     <Upload className="w-3.5 h-3.5 text-cozy-peach" />
                     导入 JSON 恢复
                   </button>
+                  <button
+                    type="button"
+                    disabled={busy || !isTauri}
+                    onClick={() => void handleImportBackup(true)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-cozy-border bg-cozy-paper px-2.5 py-1.5 text-[11px] text-cozy-cocoa hover:bg-cozy-sakura/45 disabled:opacity-55"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    恢复导入前的数据
+                  </button>
                 </div>
               </div>
             </section>
           </>
         )}
+        <dialog
+          ref={previewDialog}
+          aria-label="确认恢复手账"
+          className="m-auto w-[380px] max-w-[90vw] rounded-2xl border border-cozy-border bg-cozy-paper p-5 text-sm text-cozy-cocoa shadow-journal backdrop:bg-cozy-cocoa/30"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!busy) setPreview(null);
+          }}
+        >
+          {preview && (
+            <>
+              <h3 className="font-semibold">确认恢复手账</h3>
+              <p className="my-3">
+                待办 {preview.todos.length} 条 · 便签 {preview.memos.length} 张 · 计划 {preview.plans.length} 项
+              </p>
+              <p className="text-xs leading-relaxed text-cozy-latte">
+                将替换当前手账、布局和设置。恢复前会自动保存当前手账，覆盖上一次导入恢复点。壁纸文件不会随备份迁移。
+              </p>
+              <div className="mt-4 flex items-center justify-end gap-3">
+                <button type="button" disabled={busy} onClick={() => setPreview(null)}>取消</button>
+                <button type="button" disabled={busy} onClick={() => void confirmRestore()}
+                  className="rounded-xl bg-cozy-peach px-3 py-2 text-cozy-paper disabled:opacity-50">
+                  {busy ? "正在恢复…" : "确认替换"}
+                </button>
+              </div>
+            </>
+          )}
+        </dialog>
       </motion.div>
     </motion.div>
   );

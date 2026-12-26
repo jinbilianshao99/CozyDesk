@@ -1,3 +1,4 @@
+mod backup;
 mod commands;
 mod error;
 mod state;
@@ -26,6 +27,22 @@ fn init_tracing() {
 pub fn run() {
     init_tracing();
 
+    // In the common case reject a second launch before creating either WebView.
+    let instance = match storage::default_store_path() {
+        Some(path) => match storage::lock_instance(&path) {
+            Ok(Some(lock)) => Some(lock),
+            Ok(None) => {
+                tracing::info!("CozyDesk is already running");
+                return;
+            }
+            Err(err) => {
+                tracing::error!(%err, "cannot acquire the journal lock");
+                return;
+            }
+        },
+        None => None,
+    };
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -33,7 +50,23 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
-        .setup(|app| {
+        .manage(storage::RecoveryNotice::default())
+        .manage(tray::QuitState::default())
+        .on_window_event(|window, event| {
+            if window.label() == MAIN_WINDOW_LABEL
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                tray::request_quit(window.app_handle());
+            }
+        })
+        .setup(move |app| {
+            let lock = match instance {
+                Some(lock) => lock,
+                None => storage::lock_instance(&storage::resolve_store_path(app.handle())?)?
+                    .ok_or("CozyDesk is already running")?,
+            };
+            app.manage(lock);
             // Authorize built-in wallpaper assets before the wallpaper webview initializes.
             wallpaper::authorize_builtin_wallpapers_scope(app.handle());
 
@@ -44,15 +77,19 @@ pub fn run() {
                     let app_state = app.state::<AppState>();
                     let transparent = if let Some(wp) = store.get("wallpaper").cloned() {
                         let transparent = state::is_wallpaper_mode_transparent(Some(&wp));
-                        let _ = app_state.set_wallpaper_state(wp);
+                        app_state.set_wallpaper_state(wp)?;
                         transparent
                     } else {
                         false
                     };
-                    let _ = app_state.set_initial_store_cache(store);
+                    app_state.set_initial_store_cache(store)?;
                     transparent
                 }
-                _ => false,
+                Ok(None) => false,
+                Err(err) => {
+                    tracing::warn!(%err, "initial store read failed; main window will retry");
+                    false
+                }
             };
 
             // CRITICAL ORDER: embed `wallpaper` beneath SHELLDLL_DefView FIRST (sending 0x052C
@@ -109,6 +146,8 @@ pub fn run() {
             commands::set_interactive_regions,
             commands::reapply_desktop_bottom,
             commands::load_store,
+            commands::take_recovery_notice,
+            commands::finish_quit,
             commands::save_store,
             commands::list_builtin_wallpapers,
             commands::pick_and_import_wallpaper,
@@ -118,6 +157,7 @@ pub fn run() {
             commands::send_gentle_notification,
             commands::export_store_backup,
             commands::import_store_backup,
+            commands::restore_store_backup,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

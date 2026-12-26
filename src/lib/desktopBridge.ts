@@ -227,12 +227,12 @@ export async function subscribeWallpaperChanged<T>(
 export async function loadStoreData<T>(): Promise<T | null> {
   if (!isTauriRuntime()) {
     const raw = window.localStorage.getItem(BROWSER_STORE_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as T;
-    } catch {
-      return null;
+    if (raw === null) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("手账数据根节点必须是对象");
     }
+    return value as T;
   }
   return invoke<T | null>("load_store");
 }
@@ -290,9 +290,27 @@ export async function exportStoreBackup<T>(data: T): Promise<string | null> {
   return invoke<string | null>("export_store_backup", { data });
 }
 
-export async function importStoreBackup<T>(): Promise<T | null> {
+export async function importStoreBackup<T>(undo = false): Promise<T | null> {
   if (!isTauriRuntime()) {
     throw new Error("请在桌面客户端中导入 JSON 备份文件");
   }
-  return invoke<T | null>("import_store_backup");
+  return invoke<T | null>("import_store_backup", { undo });
+}
+
+export function restoreStoreBackup(data: unknown): Promise<void> {
+  return invoke("restore_store_backup", { data });
+}
+
+export async function subscribePrepareQuit(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("prepare-quit", handler);
+}
+
+export function finishQuit(saved: boolean): Promise<void> {
+  return invoke("finish_quit", { saved });
+}
+
+export async function takeRecoveryNotice(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke("take_recovery_notice");
 }

@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CalendarHeart, Plus, Trash2, X } from "lucide-react";
 import { JournalCard } from "../JournalCard";
+import { useLocalDay } from "../../lib/localDay";
 import { useDesktopStore } from "../../stores/desktopStore";
 import {
   useJournalStore,
@@ -123,8 +124,8 @@ export const CountdownWidget = memo(function CountdownWidget() {
   const [isAdding, setIsAdding] = useState(false);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
 
+  const now = useLocalDay();
   const enriched = useMemo(() => {
-    const now = new Date();
     const todayUtc = Date.UTC(
       now.getFullYear(),
       now.getMonth(),
@@ -142,7 +143,7 @@ export const CountdownWidget = memo(function CountdownWidget() {
         if (aFuture !== bFuture) return aFuture ? -1 : 1;
         return aFuture ? a.days - b.days : b.days - a.days;
       });
-  }, [countdowns]);
+  }, [countdowns, now]);
 
   const hero =
     enriched.find((item) => item.id === pinnedId) ?? enriched[0] ?? null;

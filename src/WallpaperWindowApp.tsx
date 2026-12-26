@@ -5,6 +5,7 @@ import {
   fetchDesktopState,
   fetchFullscreenState,
   fetchWallpaperState,
+  isTauriRuntime,
   loadStoreData,
   subscribeDesktopState,
   subscribeFullscreenState,
@@ -41,7 +42,9 @@ export default function WallpaperWindowApp() {
         if (syncedWallpaper && typeof syncedWallpaper === "object") {
           const next = normalizeWallpaper(syncedWallpaper);
           setWallpaper((prev) => (isSameWallpaper(prev, next) ? prev : next));
-        } else {
+        } else if (!isTauriRuntime()) {
+          // Native startup preloads wallpaper settings. Leave the one-shot full
+          // journal cache to the main window, including for legacy stores.
           const storedData = await loadStoreData<Record<string, unknown>>();
           if (!disposed && storedData && typeof storedData === "object") {
             const next = normalizeWallpaper(storedData.wallpaper);

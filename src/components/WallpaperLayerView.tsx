@@ -181,6 +181,18 @@ const PresetIllustration = memo(function PresetIllustration({
 function WallpaperVideo({ src, paused }: { src: string; paused: boolean }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
+  // Pair resource acquisition and release so a StrictMode remount restores src.
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.src = src;
+    return () => {
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    };
+  }, [src]);
+
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
@@ -202,21 +214,9 @@ function WallpaperVideo({ src, paused }: { src: string; paused: boolean }) {
     };
   }, [paused, src]);
 
-  useEffect(() => {
-    const el = videoRef.current;
-    return () => {
-      if (!el) return;
-      el.pause();
-      el.removeAttribute("src");
-      el.load();
-    };
-  }, []);
-
   return (
     <video
       ref={videoRef}
-      src={src}
-      autoPlay={!paused}
       loop
       muted
       playsInline
@@ -246,7 +246,7 @@ function resolveLayerDescriptor(wallpaper: WallpaperSettings): LayerDescriptor {
     wallpaper.builtinType
   ) {
     const src = toAssetUrl(wallpaper.builtinPath);
-    const key = `builtin:${wallpaper.builtinType}:${wallpaper.builtinId ?? wallpaper.builtinPath}`;
+    const key = `builtin:${wallpaper.builtinType}:${wallpaper.builtinPath}`;
     return wallpaper.builtinType === "video"
       ? { key, kind: "video", src }
       : { key, kind: "image", src };
@@ -370,7 +370,7 @@ export const WallpaperLayerView = memo(function WallpaperLayerView({
     >
       {isFadingOut && (
         <div
-          key={`exit:${exitingDescriptor.key}`}
+          key={exitingDescriptor.key}
           className={`absolute inset-0 w-full h-full transition-opacity duration-[450ms] ease-in-out ${
             isEntering ? "opacity-100" : "opacity-0"
           }`}
@@ -381,7 +381,7 @@ export const WallpaperLayerView = memo(function WallpaperLayerView({
 
       {activeContent && (
         <div
-          key={`active:${activeDescriptor.key}`}
+          key={activeDescriptor.key}
           className={`absolute inset-0 w-full h-full transition-opacity duration-[450ms] ease-in-out ${
             isEntering ? "opacity-0" : "opacity-100"
           }`}

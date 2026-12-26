@@ -81,9 +81,9 @@ pub fn point_hits_any_rect(px: i32, py: i32, rects: &[InteractiveRect]) -> bool 
         r.width > 0
             && r.height > 0
             && px >= r.x
-            && px < r.x + r.width
+            && i64::from(px) < i64::from(r.x) + i64::from(r.width)
             && py >= r.y
-            && py < r.y + r.height
+            && i64::from(py) < i64::from(r.y) + i64::from(r.height)
     })
 }
 
@@ -225,19 +225,23 @@ impl AppState {
             .map_err(|_| DesktopError::StateLock)
     }
 
-    pub fn set_wallpaper_state(&self, wallpaper: Value) -> Result<(), DesktopError> {
+    /// Returns whether the native window needs to change visibility.
+    pub fn set_wallpaper_state(&self, wallpaper: Value) -> Result<bool, DesktopError> {
         let is_transparent = is_wallpaper_mode_transparent(Some(&wallpaper));
-        {
+        let changed = {
             let mut guard = self
                 .wallpaper_state
                 .lock()
                 .map_err(|_| DesktopError::StateLock)?;
             *guard = Some(wallpaper);
+            self.wallpaper_transparent
+                .swap(is_transparent, Ordering::Relaxed)
+                != is_transparent
+        };
+        if changed {
+            self.notify_cursor_watcher();
         }
-        self.wallpaper_transparent
-            .store(is_transparent, Ordering::Relaxed);
-        self.notify_cursor_watcher();
-        Ok(())
+        Ok(changed)
     }
 
     pub fn is_wallpaper_transparent(&self) -> bool {
@@ -448,13 +452,14 @@ pub fn apply_particles_enabled(
 pub fn apply_wallpaper_state(app: &AppHandle, wallpaper: Value) -> Result<(), DesktopError> {
     let state = app.state::<AppState>();
     let is_transparent = is_wallpaper_mode_transparent(Some(&wallpaper));
-    state.set_wallpaper_state(wallpaper.clone())?;
+    let visibility_changed = state.set_wallpaper_state(wallpaper.clone())?;
 
     if let Err(err) = app.emit_to(WALLPAPER_WINDOW_LABEL, EVENT_WALLPAPER_CHANGED, &wallpaper) {
         tracing::warn!(%err, "failed to emit wallpaper-changed to wallpaper window");
     }
 
-    if let Ok(snapshot) = state.snapshot()
+    if visibility_changed
+        && let Ok(snapshot) = state.snapshot()
         && snapshot.wallpaper_behind_icons
         && let Some(wp_win) = app.get_webview_window(WALLPAPER_WINDOW_LABEL)
         && let Err(err) = win_desktop::set_wallpaper_visible(&wp_win, !is_transparent)
@@ -574,21 +579,26 @@ pub fn spawn_cursor_passthrough_watcher(app: AppHandle) {
         .spawn(move || {
             let mut last_cursor: Option<(i32, i32)> = None;
             let mut last_move_at = Instant::now();
-            let mut last_version = u64::MAX;
+            let mut last_version = None;
+            let state = app.state::<AppState>();
 
             loop {
-                let state = app.state::<AppState>();
                 if state.is_shutdown() {
                     break;
                 }
-                let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
-                    break;
-                };
 
                 let ver_before = state.hit_state_version();
-                let Ok(needed) = state.dynamic_hit_test_needed() else {
-                    std::thread::sleep(CURSOR_IDLE_POLL);
-                    continue;
+                // Only active hit testing records a version. All mode, visibility
+                // and region changes invalidate it via notify_cursor_watcher().
+                let needed = match last_version {
+                    Some(version) if version == ver_before => true,
+                    _ => match state.dynamic_hit_test_needed() {
+                        Ok(needed) => needed,
+                        Err(_) => {
+                            std::thread::sleep(CURSOR_IDLE_POLL);
+                            continue;
+                        }
+                    },
                 };
 
                 if !needed {
@@ -608,7 +618,7 @@ pub fn spawn_cursor_passthrough_watcher(app: AppHandle) {
                         });
                     }
                     last_cursor = None;
-                    last_version = u64::MAX;
+                    last_version = None;
 
                     let (lock, cvar) = &state.cursor_wake;
                     if let Ok(mut seq) = lock.lock() {
@@ -623,14 +633,17 @@ pub fn spawn_cursor_passthrough_watcher(app: AppHandle) {
                 }
 
                 let cur = win_desktop::cursor_screen_pos();
-                if cur != last_cursor || ver_before != last_version {
+                if cur != last_cursor || Some(ver_before) != last_version {
+                    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+                        break;
+                    };
                     if cur != last_cursor {
                         last_move_at = Instant::now();
                     }
                     let cursor_local = cur.and_then(|(cx, cy)| {
                         let (left, top) = win_desktop::main_window_hwnd_raw(&window)
                             .and_then(win_desktop::window_top_left)?;
-                        Some((cx - left, cy - top))
+                        Some((cx.saturating_sub(left), cy.saturating_sub(top)))
                     });
                     if let Ok(desired) = state.evaluate_desired_click_through(cursor_local)
                         && desired != state.is_native_click_through_active()
@@ -648,7 +661,7 @@ pub fn spawn_cursor_passthrough_watcher(app: AppHandle) {
                         });
                     }
                     last_cursor = cur;
-                    last_version = ver_before;
+                    last_version = Some(ver_before);
                 }
 
                 let wait_dur = if last_move_at.elapsed() >= CURSOR_IDLE_THRESHOLD {
@@ -851,6 +864,46 @@ mod tests {
             .unwrap();
         assert!(!state.is_wallpaper_transparent());
         assert!(!state.dynamic_hit_test_needed().unwrap());
+    }
+
+    #[test]
+    fn wallpaper_slider_does_not_wake_cursor_or_toggle_visibility() {
+        let state = AppState::default();
+        let version = state.hit_state_version();
+        for dim in 0..=45 {
+            let wallpaper = json!({"mode": "preset", "dimOverlay": dim as f64 / 100.0});
+            assert!(!state.set_wallpaper_state(wallpaper.clone()).unwrap());
+            assert_eq!(state.get_wallpaper_state().unwrap(), Some(wallpaper));
+        }
+        assert_eq!(state.hit_state_version(), version);
+        assert!(
+            state
+                .set_wallpaper_state(json!({"mode":"transparent"}))
+                .unwrap()
+        );
+        assert!(
+            !state
+                .set_wallpaper_state(json!({"mode":"transparent"}))
+                .unwrap()
+        );
+        assert!(
+            state
+                .set_wallpaper_state(json!({"mode":"builtin"}))
+                .unwrap()
+        );
+        assert_eq!(state.hit_state_version(), version + 2);
+    }
+
+    #[test]
+    fn hit_test_handles_extreme_rectangle_edges() {
+        let rect = InteractiveRect {
+            x: i32::MAX - 1,
+            y: i32::MAX,
+            width: 2,
+            height: 1,
+        };
+        assert!(point_hits_any_rect(i32::MAX, i32::MAX, &[rect]));
+        assert!(!point_hits_any_rect(i32::MIN, i32::MAX, &[rect]));
     }
 
     #[test]

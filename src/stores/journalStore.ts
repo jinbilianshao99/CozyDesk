@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { loadStoreData, saveStoreData } from "../lib/desktopBridge";
+import { loadStoreData, restoreStoreBackup, saveStoreData } from "../lib/desktopBridge";
 import {
   DEFAULT_TYPOGRAPHY_SETTINGS,
   TYPOGRAPHY_PRESETS,
@@ -629,9 +629,10 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let hasPendingWrite = false;
-let isPersisting = false;
+let hydration: Promise<void> | null = null;
 let needsAnotherPersist = false;
 let activePersistPromise: Promise<void> | null = null;
+let activeRestore: Promise<void> | null = null;
 
 interface JournalStore extends JournalStoreData {
   hydrated: boolean;
@@ -642,7 +643,7 @@ interface JournalStore extends JournalStoreData {
   hydrate: () => Promise<void>;
   flushSave: () => Promise<void>;
   exportCurrentData: () => JournalStoreData;
-  applyImportedBackup: (raw: unknown) => void;
+  applyImportedBackup: (raw: unknown) => Promise<void>;
 
   upsertCalendarCheckIn: (
     dateKey: string,
@@ -727,13 +728,12 @@ const initialDefaults = createDefaultData();
 export const useJournalStore = create<JournalStore>((set, get) => {
   const persistNow = async (): Promise<void> => {
     if (!get().hydrated) return;
-    if (isPersisting) {
+    if (activePersistPromise) {
       needsAnotherPersist = true;
       await activePersistPromise;
       return;
     }
 
-    isPersisting = true;
     const run = (async () => {
       try {
         do {
@@ -746,11 +746,12 @@ export const useJournalStore = create<JournalStore>((set, get) => {
           try {
             await saveStoreData(pickData(get()));
             set({
-              saveStatus: "saved",
+              saveStatus: hasPendingWrite ? "saving" : "saved",
               lastSavedAt: Date.now(),
               saveError: null,
             });
           } catch (error) {
+            hasPendingWrite = true;
             set({
               saveStatus: "error",
               saveError: `保存失败：${String(error)}`,
@@ -758,7 +759,6 @@ export const useJournalStore = create<JournalStore>((set, get) => {
           }
         } while (needsAnotherPersist && get().hydrated);
       } finally {
-        isPersisting = false;
         activePersistPromise = null;
       }
     })();
@@ -768,6 +768,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
   };
 
   const scheduleSave = () => {
+    if (!get().hydrated) return;
     hasPendingWrite = true;
     if (saveTimer !== null) {
       clearTimeout(saveTimer);
@@ -782,6 +783,18 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     }, SAVE_DEBOUNCE_MS);
   };
 
+  const drainWrites = async () => {
+    // A new edit can arrive while the preceding IPC write is still in flight.
+    do {
+      if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      if (hasPendingWrite) await persistNow();
+      else await activePersistPromise;
+    } while (get().hydrated && get().saveStatus !== "error" && hasPendingWrite);
+  };
+
   return {
     ...initialDefaults,
     hydrated: false,
@@ -789,51 +802,62 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     lastSavedAt: null,
     saveError: null,
 
-    hydrate: async () => {
-      try {
-        const loaded = await loadStoreData<unknown>();
-        const normalized =
-          loaded === null ? createDefaultData() : normalizeLoadedData(loaded);
-        set({
-          ...normalized,
-          hydrated: true,
-          saveStatus: loaded === null ? "idle" : "saved",
-          saveError: null,
+    hydrate: () => {
+      if (get().hydrated) return Promise.resolve();
+      // React StrictMode can mount twice before the first IPC request finishes.
+      hydration ??= loadStoreData<unknown>()
+        .then((loaded) => {
+          set({
+            ...(loaded === null ? createDefaultData() : normalizeLoadedData(loaded)),
+            hydrated: true,
+            saveStatus: loaded === null ? "idle" : "saved",
+            saveError: null,
+          });
+          if (loaded === null) scheduleSave();
+        })
+        .catch((error) => {
+          set({
+            hydrated: false,
+            saveStatus: "error",
+            saveError: `读取本地数据失败：${String(error)}`,
+          });
+        })
+        .finally(() => {
+          hydration = null;
         });
-        if (loaded === null) {
-          scheduleSave();
-        }
-      } catch (error) {
-        set({
-          hydrated: true,
-          saveStatus: "error",
-          saveError: `读取本地数据失败：${String(error)}`,
-        });
-      }
+      return hydration;
     },
 
     flushSave: async () => {
-      if (saveTimer !== null) {
-        clearTimeout(saveTimer);
-        saveTimer = null;
-        await persistNow();
-      } else if (hasPendingWrite) {
-        await persistNow();
-      }
+      // A failed restore leaves the current journal intact. Its caller shows
+      // the import error, while quit still needs to flush the current journal.
+      if (activeRestore) await activeRestore.catch(() => undefined);
+      await drainWrites();
     },
 
     exportCurrentData: () => pickData(get()),
 
-    applyImportedBackup: (raw) => {
+    applyImportedBackup: async (raw) => {
+      if (activeRestore) throw new Error("正在恢复另一份备份");
       const normalized = normalizeLoadedData(raw);
-      set({
-        ...normalized,
-        hydrated: true,
-        saveStatus: "saved",
-        lastSavedAt: Date.now(),
-        saveError: null,
-      });
-      scheduleSave();
+      activeRestore = (async () => {
+        await drainWrites();
+        if (!get().hydrated || get().saveStatus === "error") {
+          throw new Error("当前手账尚未保存，已取消恢复");
+        }
+        await restoreStoreBackup(normalized);
+        set({
+          ...normalized,
+          saveStatus: "saved",
+          lastSavedAt: Date.now(),
+          saveError: null,
+        });
+      })();
+      try {
+        await activeRestore;
+      } finally {
+        activeRestore = null;
+      }
     },
 
     upsertCalendarCheckIn: (dateKey, payload) => {

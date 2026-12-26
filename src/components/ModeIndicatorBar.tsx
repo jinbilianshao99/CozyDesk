@@ -224,6 +224,12 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
       {(errorMessage || saveError) && (
         <div className="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1 rounded-xl bg-cozy-coral/12 border border-cozy-coral/35 text-cozy-coral">
           <span className="truncate">{errorMessage ?? saveError}</span>
+          {saveError && (
+            <button type="button" className="underline font-medium shrink-0"
+              onClick={() => void useJournalStore.getState().flushSave()}>
+              重试保存
+            </button>
+          )}
           {errorMessage && (
             <button
               type="button"

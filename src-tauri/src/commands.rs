@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
@@ -10,9 +11,9 @@ use crate::state::{
     AppState, DesktopModeState, InteractiveRect, apply_click_through, apply_interactive_regions,
     apply_layout_locked, apply_particles_enabled, apply_wallpaper_state, reapply_desktop_layers,
 };
-use crate::storage;
 use crate::wallpaper::{self, BuiltinWallpaper, ImportedWallpaper};
 use crate::win_desktop;
+use crate::{backup, storage, tray::QuitState};
 
 /// Toggles native click-through mode (`WS_EX_TRANSPARENT`).
 #[tauri::command]
@@ -80,6 +81,9 @@ pub fn reapply_desktop_bottom(app: AppHandle) -> Result<(), DesktopError> {
 /// serving the startup cached snapshot once to avoid duplicate disk I/O.
 #[tauri::command]
 pub async fn load_store(app: AppHandle) -> Result<Option<Value>, DesktopError> {
+    app.state::<QuitState>()
+        .ready
+        .store(true, Ordering::Release);
     if let Some(cached) = app.state::<AppState>().take_initial_store_cache()? {
         return Ok(Some(cached));
     }
@@ -97,7 +101,7 @@ pub async fn load_store(app: AppHandle) -> Result<Option<Value>, DesktopError> {
 #[tauri::command]
 pub async fn save_store(app: AppHandle, data: Value) -> Result<(), DesktopError> {
     let state = app.state::<AppState>();
-    let _ = state.clear_initial_store_cache();
+    state.clear_initial_store_cache()?;
     let io_lock = state.store_io_lock();
     let path = storage::resolve_store_path(&app)?;
 
@@ -237,26 +241,93 @@ pub async fn export_store_backup(data: Value) -> Result<Option<String>, DesktopE
     })?
 }
 
-/// Opens a native open dialog, validates the selected JSON backup, writes it to
-/// `%APPDATA%\CozyDesk\store.json`, and returns the parsed object.
+/// Preview only. The journal stays unchanged until the user confirms replacement.
 #[tauri::command]
-pub async fn import_store_backup(app: AppHandle) -> Result<Option<Value>, DesktopError> {
-    let state = app.state::<AppState>();
-    let _ = state.clear_initial_store_cache();
-    let io_lock = state.store_io_lock();
-    let store_path = storage::resolve_store_path(&app)?;
+pub async fn import_store_backup(
+    app: AppHandle,
+    undo: bool,
+) -> Result<Option<Value>, DesktopError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(source_path) = storage::pick_backup_import_dialog()? else {
+        let source_path = if undo {
+            let path = storage::resolve_store_path(&app)?.with_file_name(backup::BEFORE_IMPORT);
+            if !path.try_exists().map_err(|err| DesktopError::Storage {
+                operation: "undo_import",
+                detail: err.to_string(),
+            })? {
+                return Err(DesktopError::Storage {
+                    operation: "undo_import",
+                    detail: "暂无导入前的恢复点".to_owned(),
+                });
+            }
+            path
+        } else if let Some(selected) = storage::pick_backup_import_dialog()? {
+            selected
+        } else {
             return Ok(None);
         };
-        let parsed = storage::load_backup_from_path(&source_path)?;
-        let _guard = io_lock.lock().map_err(|_| DesktopError::StateLock)?;
-        storage::save_store_to_path(&store_path, &parsed)?;
-        Ok(Some(parsed))
+        backup::read(&source_path).map(Some)
     })
     .await
     .map_err(|err| DesktopError::Storage {
         operation: "import_spawn_blocking",
         detail: err.to_string(),
     })?
+}
+
+#[tauri::command]
+pub async fn restore_store_backup(app: AppHandle, data: Value) -> Result<(), DesktopError> {
+    let path = storage::resolve_store_path(&app)?;
+    let state = app.state::<AppState>();
+    state.clear_initial_store_cache()?;
+    let lock = state.store_io_lock();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.lock().map_err(|_| DesktopError::StateLock)?;
+        backup::restore(&path, &data)
+    })
+    .await
+    .map_err(|err| DesktopError::Storage {
+        operation: "restore_backup",
+        detail: err.to_string(),
+    })?
+}
+
+#[tauri::command]
+pub fn take_recovery_notice(
+    notice: State<'_, storage::RecoveryNotice>,
+) -> Result<Option<String>, DesktopError> {
+    Ok(notice.0.lock().map_err(|_| DesktopError::StateLock)?.take())
+}
+
+/// Only the main window may acknowledge a pending native quit request.
+#[tauri::command]
+pub async fn finish_quit(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    saved: bool,
+) -> Result<(), DesktopError> {
+    if window.label() != crate::state::MAIN_WINDOW_LABEL
+        || !app
+            .state::<QuitState>()
+            .requested
+            .swap(false, Ordering::AcqRel)
+    {
+        return Err(DesktopError::Tray("没有待处理的退出请求".into()));
+    }
+    if saved {
+        let path = storage::resolve_store_path(&app)?;
+        let lock = app.state::<AppState>().store_io_lock();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _guard = lock.lock().map_err(|_| DesktopError::StateLock)?;
+            // The primary save has already succeeded. A secondary snapshot
+            // failure must not permanently trap the user in the application.
+            if let Err(err) = backup::checkpoint(&path) {
+                tracing::warn!(%err, "could not refresh the exit recovery point");
+            }
+            Ok::<(), DesktopError>(())
+        })
+        .await
+        .map_err(|err| DesktopError::Tray(err.to_string()))??;
+    }
+    app.exit(0);
+    Ok(())
 }

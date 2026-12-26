@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { AnimatePresence, motion, type MotionStyle } from "framer-motion";
 import { Eye, EyeOff, RotateCcw, Sparkles } from "lucide-react";
 import { buildModuleTypographyStyle } from "../lib/typographyTypes";
+import { useLocalDay } from "../lib/localDay";
 import { useDesktopStore } from "../stores/desktopStore";
 import { useJournalStore } from "../stores/journalStore";
 
@@ -59,9 +60,7 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
 
-  const dailyText = useMemo(() => {
-    return HEALING_QUOTES[getDailyQuoteIndex(new Date())];
-  }, []);
+  const dailyText = HEALING_QUOTES[getDailyQuoteIndex(useLocalDay())];
 
   const quoteStyle = useMemo(
     () =>

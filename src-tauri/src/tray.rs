@@ -1,13 +1,32 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::error::DesktopError;
 use crate::state::{
-    AppState, DesktopModeState, EVENT_OPEN_GUIDE, EVENT_OPEN_SETTINGS, WALLPAPER_WINDOW_LABEL,
+    AppState, DesktopModeState, EVENT_OPEN_GUIDE, EVENT_OPEN_SETTINGS, MAIN_WINDOW_LABEL,
     apply_click_through, apply_layout_locked, apply_particles_enabled, reapply_desktop_layers,
 };
-use crate::win_desktop;
+
+#[derive(Default)]
+pub struct QuitState {
+    pub ready: AtomicBool,
+    pub requested: AtomicBool,
+}
+
+/// No edits are possible before the main window subscribes and requests its store.
+pub fn request_quit(app: &AppHandle) {
+    let state = app.state::<QuitState>();
+    if !state.ready.load(Ordering::Acquire) {
+        app.exit(0);
+        return;
+    }
+    state.requested.store(true, Ordering::Release);
+    if let Err(err) = app.emit_to(MAIN_WINDOW_LABEL, "prepare-quit", ()) {
+        tracing::error!(%err, "failed to request a journal flush; keeping the app open");
+    }
+}
 
 const MENU_ID_TOGGLE_LOCK: &str = "toggle_lock";
 const MENU_ID_TOGGLE_CLICK_THROUGH: &str = "toggle_click_through";
@@ -241,13 +260,7 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
                 tracing::error!(%err, "failed to reapply desktop layers from tray");
             }
         }
-        MENU_ID_QUIT => {
-            tracing::info!("quit requested from system tray");
-            if let Some(wp_window) = app.get_webview_window(WALLPAPER_WINDOW_LABEL) {
-                win_desktop::detach_wallpaper_layer(&wp_window);
-            }
-            app.exit(0);
-        }
+        MENU_ID_QUIT => request_quit(app),
         other => {
             tracing::warn!(menu_id = other, "unhandled tray menu event");
         }

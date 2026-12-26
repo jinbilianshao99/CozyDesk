@@ -1,12 +1,15 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { DailyQuoteSticker } from "./components/DailyQuoteSticker";
 import { ModeIndicatorBar } from "./components/ModeIndicatorBar";
 import { WallpaperCanvas } from "./components/WallpaperCanvas";
 import { WallpaperLayer } from "./components/WallpaperLayer";
 import { WidgetCanvas } from "./components/WidgetCanvas";
 import {
+  finishQuit,
   setNativeInteractiveRegions,
+  subscribePrepareQuit,
   syncNativeWallpaperState,
+  takeRecoveryNotice,
   type InteractiveRect,
 } from "./lib/desktopBridge";
 import { useDesktopStore } from "./stores/desktopStore";
@@ -56,6 +59,7 @@ export default function App() {
   const isTauri = useDesktopStore((state) => state.isTauri);
   const hydrate = useJournalStore((state) => state.hydrate);
   const hydrated = useJournalStore((state) => state.hydrated);
+  const loadError = useJournalStore((state) => state.hydrated ? null : state.saveError);
   const wallpaperMode = useJournalStore((state) => state.wallpaper.mode);
   const flushSave = useJournalStore((state) => state.flushSave);
 
@@ -64,6 +68,31 @@ export default function App() {
   const autoOpenedGuideRef = useRef(false);
   const prevLockedRef = useRef(layoutLocked);
   const lastRegionsKeyRef = useRef<string>("");
+  const [quitError, setQuitError] = useState<string | null>(null);
+  const [startupError, setStartupError] = useState<string | null>(null);
+  const quitting = useRef(false);
+
+  const prepareQuit = useCallback(async (discard = false) => {
+    if (quitting.current) return;
+    quitting.current = true;
+    const root = document.getElementById("root");
+    if (root) root.inert = true;
+    try {
+      if (!discard) await flushSave();
+      const journal = useJournalStore.getState();
+      if (!discard && journal.hydrated && journal.saveStatus === "error") {
+        throw new Error(journal.saveError ?? "手账保存失败");
+      }
+      await finishQuit(!discard && journal.hydrated);
+    } catch (error) {
+      if (root) root.inert = false;
+      quitting.current = false;
+      setQuitError(String(error));
+      if (useDesktopStore.getState().clickThrough) {
+        void useDesktopStore.getState().toggleClickThrough(false);
+      }
+    }
+  }, [flushSave]);
 
   useEffect(() => {
     if (settingsOpen) {
@@ -111,24 +140,47 @@ export default function App() {
       }
     });
 
-    void hydrate().then(() => {
-      if (!disposed) {
-        void refreshBuiltinWallpapers();
-      }
+    let unlistenQuit: (() => void) | undefined;
+    void subscribePrepareQuit(() => {
+      if (!disposed) void prepareQuit();
+    }).then((fn) => {
+      if (disposed) return fn();
+      unlistenQuit = fn;
+      void hydrate();
+    }).catch((error) => {
+      if (!disposed) setStartupError(`无法启用退出保护，请重新加载。\n${String(error)}`);
     });
 
     const handleBeforeUnload = () => {
-      void flushSave();
+      if (!quitting.current) void flushSave();
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
 
     return () => {
       disposed = true;
       unlisten?.();
+      unlistenQuit?.();
       window.removeEventListener("beforeunload", handleBeforeUnload);
-      void flushSave();
+      if (!quitting.current) void flushSave();
     };
-  }, [initSync, refreshBuiltinWallpapers, hydrate, flushSave]);
+  }, [initSync, hydrate, flushSave, prepareQuit]);
+
+  useEffect(() => {
+    if (!hydrated || !isTauri) return;
+    void takeRecoveryNotice().then((notice) => {
+      if (notice) useDesktopStore.setState({ errorMessage: notice });
+    }).catch((error) => {
+      useDesktopStore.setState({ errorMessage: `无法读取恢复提示：${String(error)}` });
+    });
+  }, [hydrated, isTauri]);
+
+  // Only a built-in wallpaper needs its saved path reconciled on startup.
+  // Opening Settings performs a fresh scan for all other modes.
+  useEffect(() => {
+    if (hydrated && useJournalStore.getState().wallpaper.mode === "builtin") {
+      void refreshBuiltinWallpapers();
+    }
+  }, [hydrated, refreshBuiltinWallpapers]);
 
   // Flush layout coordinates immediately whenever user switches back to locked mode.
   useEffect(() => {
@@ -162,7 +214,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri) return;
 
-    const fullInteractive = !layoutLocked || settingsOpen || guideOpen;
+    const fullInteractive = !layoutLocked || settingsOpen || guideOpen || !!quitError;
     if (fullInteractive) {
       const key = "1|";
       if (key !== lastRegionsKeyRef.current) {
@@ -289,7 +341,23 @@ export default function App() {
       unsubscribeJournal();
       window.removeEventListener("resize", scheduleReport);
     };
-  }, [isTauri, layoutLocked, settingsOpen, guideOpen]);
+  }, [isTauri, layoutLocked, settingsOpen, guideOpen, quitError]);
+
+  // Wait for the saved layout before mounting widgets or loading optional chunks.
+  if (!hydrated) {
+    if (!loadError && !startupError && !quitError) return null;
+    return (
+      <div role="alert" data-cozy-interactive="true"
+        className="fixed top-6 right-6 max-w-md rounded-xl bg-cozy-paper p-4 text-sm text-cozy-cocoa shadow-journal">
+        <p>{startupError ?? quitError ?? loadError}</p>
+        <p className="mt-2">已暂停保存，避免覆盖原有数据。请检查文件大小和访问权限。</p>
+        <button type="button" onClick={() => startupError ? window.location.reload() : void hydrate()}
+          className="mt-3 rounded-xl bg-cozy-peach px-3 py-1 text-cozy-paper">
+          {startupError ? "重新加载" : "重新读取"}
+        </button>
+      </div>
+    );
+  }
 
   const showFallbackWallpaper = !wallpaperBehindIcons && !clickThrough;
   const showMainCanvas =
@@ -311,6 +379,24 @@ export default function App() {
         <Suspense fallback={null}>
           <LazyOnboardingGuideModal />
         </Suspense>
+      )}
+      {quitError && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-cozy-cocoa/30">
+          <div role="alertdialog" aria-modal="true" aria-label="退出已暂停"
+            className="max-w-md rounded-2xl bg-cozy-paper p-5 shadow-journal text-sm text-cozy-cocoa">
+            <h2 className="font-semibold">退出已暂停</h2>
+            <p className="my-3 break-words">{quitError}</p>
+            <p>可以返回设置导出备份。放弃更改会丢失本次尚未保存的内容。</p>
+            <div className="mt-4 flex gap-3 items-center justify-end text-xs">
+              <button type="button" className="text-cozy-coral"
+                onClick={() => void prepareQuit(true)}>放弃更改并退出</button>
+              <button type="button" onClick={() => setQuitError(null)}>继续编辑</button>
+              <button type="button" autoFocus
+                className="rounded-xl bg-cozy-peach px-3 py-2 text-cozy-paper"
+                onClick={() => void prepareQuit()}>重试并退出</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

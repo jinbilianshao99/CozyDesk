@@ -1,7 +1,6 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Rnd, type RndDragCallback, type RndResizeCallback } from "react-rnd";
 import { Eye, EyeOff, GripHorizontal, Lock, Palette, RotateCcw } from "lucide-react";
-import { CalendarWidget } from "./widgets/CalendarWidget";
 import { MemoWidget } from "./widgets/MemoWidget";
 import { ProgressWidget } from "./widgets/ProgressWidget";
 import { TodoWidget } from "./widgets/TodoWidget";
@@ -21,6 +20,12 @@ import {
   type WidgetLayout,
 } from "../stores/journalStore";
 
+const LazyCalendarWidget = lazy(() =>
+  import("./widgets/CalendarWidget").then((m) => ({
+    default: m.CalendarWidget,
+  })),
+);
+
 const LazyPomodoroWidget = lazy(() =>
   import("./widgets/PomodoroWidget").then((m) => ({
     default: m.PomodoroWidget,
@@ -38,7 +43,11 @@ const GRID_TUPLE: [number, number] = [GRID_SNAP, GRID_SNAP];
 function renderWidget(id: WidgetId) {
   switch (id) {
     case "calendar":
-      return <CalendarWidget />;
+      return (
+        <Suspense fallback={null}>
+          <LazyCalendarWidget />
+        </Suspense>
+      );
     case "todo":
       return <TodoWidget />;
     case "progress":
