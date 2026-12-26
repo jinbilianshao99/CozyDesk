@@ -51,14 +51,20 @@ $environment = @{
     WEBVIEW2_USER_DATA_FOLDER = Join-Path $profileRoot 'WebView'
 }
 $layouts = @{}
-foreach ($id in 'calendar','todo','memo','progress','countdown','pomodoro') {
+foreach ($id in 'calendar','todo','memo','progress','countdown','pomodoro','schedule') {
     $layouts[$id] = @{ x = 32; y = 96; w = 400; h = 350; visible = $false; opacity = 1 }
 }
 $fixture = @{
     version = 1; plans = @(); todos = @(); countdowns = @(); calendarCheckIns = @{}
     memos = @(@{ id = 'm'; title = 'smoke'; content = 'isolated'; theme = 'cream'; updatedAt = 1 })
     activeMemoId = 'm'; onboardingCompleted = $true; layouts = $layouts
-    wallpaper = @{ mode = 'transparent' }; quote = @{ hidden = $true }
+    wallpaper = @{
+        mode = 'transparent'; spanMonitors = $true; autoInk = $true
+        plan = @{ mode = 'off'; favorites = @('preset:warm-winter','preset:spring-sakura') }
+    }
+    quote = @{ hidden = $true }
+    scheduleItems = @(@{ id = 's'; title = 'smoke'; date = '2028-02-29'; startTime = '10:00'; color = 'pink'; done = $false })
+    shortcuts = @{ enabled = $false; bindings = @{} }
 }
 $fixture | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $store -Encoding utf8NoBOM
 
@@ -89,6 +95,10 @@ foreach ($scenario in 'normal', 'recovery') {
         foreach ($path in $store, $checkpoint) {
             $journal = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
             if ($journal.memos[0].content -ne 'isolated') { throw "Bad journal in $scenario" }
+            if (!$journal.wallpaper.spanMonitors -or $journal.wallpaper.plan.favorites.Count -ne 2 -or
+                $journal.scheduleItems[0].date -ne '2028-02-29') {
+                throw "Wallpaper settings or schedule lost in $scenario"
+            }
         }
         if ($scenario -eq 'recovery') {
             $bak = @(Get-ChildItem -LiteralPath $dataDir -Filter 'store.json.corrupt.*.bak')

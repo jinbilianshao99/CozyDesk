@@ -230,6 +230,8 @@ impl AppState {
 
     /// Returns whether the native window needs to change visibility.
     pub fn set_wallpaper_state(&self, wallpaper: Value) -> Result<bool, DesktopError> {
+        #[cfg(windows)]
+        win_desktop::set_wallpaper_span(wallpaper["spanMonitors"].as_bool().unwrap_or(false));
         let is_transparent = is_wallpaper_mode_transparent(Some(&wallpaper));
         let changed = {
             let mut guard = self

@@ -89,6 +89,8 @@ export interface TodoItem {
   lastRemindedKey?: string | null;
   repeat?: TodoRepeatRule;
   repeatWeekday?: number | null;
+  repeatMonthDay?: number | null;
+  successorCreated?: boolean;
   tag?: string | null;
   subtasks?: TodoSubtask[];
   completedAt?: number | null;
@@ -105,6 +107,7 @@ export type TodoInputExtras = Partial<
     | "reminderEnabled"
     | "repeat"
     | "repeatWeekday"
+    | "repeatMonthDay"
     | "tag"
     | "subtasks"
   >
@@ -714,6 +717,11 @@ function normalizeTodoItem(item: Record<string, unknown>): TodoItem {
     createdAt: typeof item.createdAt === "number" ? item.createdAt : Date.now(),
   };
 
+  if (item.successorCreated === true) base.successorCreated = true;
+  if (typeof item.repeatMonthDay === "number" && Number.isInteger(item.repeatMonthDay)
+    && item.repeatMonthDay >= 1 && item.repeatMonthDay <= 31) {
+    base.repeatMonthDay = item.repeatMonthDay;
+  }
   if (typeof item.priority === "string" && VALID_PRIORITIES.has(item.priority)) {
     base.priority = item.priority as TodoPriority;
   }
@@ -1074,7 +1082,7 @@ interface JournalStore extends JournalStoreData {
   deleteSubtask: (todoId: string, subtaskId: string) => void;
   reorderTodos: (dragId: string, targetId: string, orderedIds: string[]) => void;
   postponeOverdueTodos: (todayKey: string, silent?: boolean) => number;
-  markTodoReminded: (id: string, reminderKey: string) => void;
+  markTodosReminded: (keys: ReadonlyMap<string, string>) => void;
   updateTodoSettings: (patch: Partial<TodoSettings>) => void;
   addCustomTag: (tag: string) => void;
   removeCustomTag: (tag: string) => void;
@@ -1390,18 +1398,18 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       pushUndo(`恢复「${entry.title}」`);
       set((state) => {
         const trash = state.trash.filter((item) => item.id !== trashId);
+        // Merged backups can contain a live record with the same ID. Keep both.
+        const recover = <T extends { id: string }>(items: T[], payload: T): T => {
+          return items.some((item) => item.id === payload.id)
+            ? { ...payload, id: makeId(entry.kind) }
+            : payload;
+        };
         if (entry.kind === "todo") {
-          const payload = entry.payload as TodoItem;
-          if (state.todos.some((t) => t.id === payload.id)) {
-            return { trash };
-          }
+          const payload = recover(state.todos, entry.payload as TodoItem);
           return { todos: [payload, ...state.todos], trash };
         }
         if (entry.kind === "memo") {
-          const payload = entry.payload as MemoNote;
-          if (state.memos.some((m) => m.id === payload.id)) {
-            return { trash };
-          }
+          const payload = recover(state.memos, entry.payload as MemoNote);
           return {
             memos: [...state.memos, payload],
             activeMemoId: payload.id,
@@ -1409,23 +1417,14 @@ export const useJournalStore = create<JournalStore>((set, get) => {
           };
         }
         if (entry.kind === "plan") {
-          const payload = entry.payload as PlanItem;
-          if (state.plans.some((p) => p.id === payload.id)) {
-            return { trash };
-          }
+          const payload = recover(state.plans, entry.payload as PlanItem);
           return { plans: [...state.plans, payload], trash };
         }
         if (entry.kind === "countdown") {
-          const payload = entry.payload as CountdownItem;
-          if (state.countdowns.some((c) => c.id === payload.id)) {
-            return { trash };
-          }
+          const payload = recover(state.countdowns, entry.payload as CountdownItem);
           return { countdowns: [...state.countdowns, payload], trash };
         }
-        const payload = entry.payload as ScheduleItem;
-        if (state.scheduleItems.some((s) => s.id === payload.id)) {
-          return { trash };
-        }
+        const payload = recover(state.scheduleItems, entry.payload as ScheduleItem);
         return { scheduleItems: [...state.scheduleItems, payload], trash };
       });
       scheduleSave();
@@ -1621,6 +1620,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       }
       if (extras?.repeat && extras.repeat !== "none") {
         item.repeat = extras.repeat;
+        if (extras.repeatMonthDay) item.repeatMonthDay = extras.repeatMonthDay;
         if (typeof extras.repeatWeekday === "number") {
           item.repeatWeekday = extras.repeatWeekday;
         }
@@ -1688,7 +1688,11 @@ export const useJournalStore = create<JournalStore>((set, get) => {
                 : item.repeatWeekday,
             tag: cleanTag !== undefined ? cleanTag : item.tag,
           };
-          if (patch.dueDate !== undefined || patch.dueTime !== undefined || patch.remindAt !== undefined) {
+          if (next.dueDate !== item.dueDate || next.repeat !== item.repeat) {
+            next.repeatMonthDay = null;
+            if (patch.repeatWeekday === undefined) next.repeatWeekday = null;
+          }
+          if (next.dueDate !== item.dueDate || next.dueTime !== item.dueTime || next.remindAt !== item.remindAt) {
             next.lastRemindedKey = null;
           }
           return next;
@@ -1719,12 +1723,17 @@ export const useJournalStore = create<JournalStore>((set, get) => {
 
       set((state) => {
         let spawned: TodoItem | null = null;
-        if (becomingDone && target.repeat && target.repeat !== "none") {
+        if (becomingDone && !target.successorCreated && target.repeat && target.repeat !== "none") {
+          // Clamp short months without permanently moving a 31st recurrence to the 28th.
+          const monthDay = target.repeat === "monthly"
+            ? target.repeatMonthDay ?? Number((target.dueDate ?? todayKey).slice(-2))
+            : undefined;
           const nextDate = computeNextRepeatDate(
             target.dueDate,
             target.repeat,
             target.repeatWeekday,
             todayKey,
+            monthDay,
           );
           spawned = {
             ...target,
@@ -1733,6 +1742,8 @@ export const useJournalStore = create<JournalStore>((set, get) => {
             completedAt: null,
             createdAt: now + 1,
             dueDate: nextDate,
+            repeatMonthDay: monthDay,
+            successorCreated: false,
             lastRemindedKey: null,
             subtasks: target.subtasks?.map((s) => ({ ...s, done: false })),
           };
@@ -1743,6 +1754,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
             ? {
                 ...item,
                 done: becomingDone,
+                successorCreated: spawned !== null || item.successorCreated,
                 completedAt: becomingDone ? now : null,
               }
             : item,
@@ -1869,13 +1881,13 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       return overdueCount;
     },
 
-    markTodoReminded: (id, reminderKey) => {
-      const target = get().todos.find((t) => t.id === id);
-      if (!target || target.lastRemindedKey === reminderKey) return;
+    markTodosReminded: (keys) => {
+      if (!keys.size) return;
       set((state) => ({
-        todos: state.todos.map((item) =>
-          item.id === id ? { ...item, lastRemindedKey: reminderKey } : item,
-        ),
+        todos: state.todos.map((item) => {
+          const key = keys.get(item.id);
+          return key ? { ...item, lastRemindedKey: key } : item;
+        }),
       }));
       scheduleSave();
     },
@@ -2107,6 +2119,9 @@ export const useJournalStore = create<JournalStore>((set, get) => {
         const next: WallpaperSettings = {
           ...state.wallpaper,
           ...patch,
+          // An explicit manual selection wins until automation is enabled again.
+          plan: patch.plan ?? (patch.mode && state.wallpaper.plan.mode !== "off"
+            ? { ...state.wallpaper.plan, mode: "off" } : state.wallpaper.plan),
           dimOverlay:
             patch.dimOverlay !== undefined
               ? clampDimOverlay(patch.dimOverlay)

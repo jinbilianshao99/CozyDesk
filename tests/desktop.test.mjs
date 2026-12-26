@@ -160,8 +160,8 @@ test("local midnight updates calendar, countdown and quote across New Year", asy
 
 // Exercise the production WebView state machine with controllable IPC timing.
 // Disk writes, validation, recovery and process locking are covered in Rust.
-async function setupIpc(page) {
-  await page.addInitScript(() => {
+async function setupIpc(page, initialTodos = []) {
+  await page.addInitScript((initialTodos) => {
     const callbacks = new Map();
     const listeners = new Map();
     const fixture = (content) => ({
@@ -170,11 +170,13 @@ async function setupIpc(page) {
     });
     const ipc = window.testIpc = {
       saved: fixture("原文"), calls: [], fail: false, hold: false,
-      importData: null,
+      importData: null, notifications: [],
       quit: () => callbacks.get(listeners.get("prepare-quit"))({ payload: null }),
       shortcut: (action) => callbacks.get(listeners.get("shortcut-action"))({ payload: action }),
     };
+    ipc.saved.todos = initialTodos;
     window.__TAURI_INTERNALS__ = {
+      convertFileSrc: (path) => path,
       transformCallback(fn) {
         const id = callbacks.size + 1;
         callbacks.set(id, fn);
@@ -208,7 +210,8 @@ async function setupIpc(page) {
             return { registered: [], conflicts: [] };
           case "get_fullscreen_state":
           case "get_autostart_enabled": return false;
-          case "list_builtin_wallpapers": return [];
+          case "list_builtin_wallpapers": return ipc.library ?? [];
+          case "send_gentle_notification": ipc.notifications.push(args.body); return;
           case "load_store": return structuredClone(ipc.saved);
           case "save_store":
             ipc.calls.push("writing");
@@ -229,7 +232,7 @@ async function setupIpc(page) {
         }
       },
     };
-  });
+  }, initialTodos);
 }
 
 test("quit waits for the active save and drains edits made during it", async (t) => {
@@ -586,4 +589,161 @@ test("optional ScheduleWidget displays custom blocks and timed todos in order", 
   await input.press("Enter");
   await page.getByText("晨间复盘", { exact: true }).waitFor();
   await page.getByText("下午茶休息").first().waitFor();
+});
+
+test("monthly reminders keep the original 31st across February and repeated completion", async (t) => {
+  const page = await openDesktop(t, JSON.stringify({ todos: [] }), false, async (page) => {
+    await page.clock.install({ time: new Date("2027-01-30T10:00:00+08:00") });
+  });
+  const input = page.getByPlaceholder(/输入今日待办/);
+  await input.fill("每月31日结账");
+  await input.press("Enter");
+  const row = page.getByTitle("结账", { exact: true });
+  await row.click();
+  const dates = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)).todos.map(t => t.dueDate).sort(), key);
+  await page.waitForFunction((key) => JSON.parse(localStorage.getItem(key))?.todos?.length === 2, key);
+  assert.deepEqual(await dates(), ["2027-01-31", "2027-02-28"]);
+  await page.getByRole("button", { name: "记录", exact: true }).click();
+  await row.click();
+  await page.getByRole("button", { name: /^今日 \(/ }).click();
+  await row.last().click();
+  await row.first().click();
+  await page.waitForFunction((key) => JSON.parse(localStorage.getItem(key)).todos.some(t => t.dueDate === "2027-03-31"), key);
+  assert.deepEqual(await dates(), ["2027-01-31", "2027-02-28", "2027-03-31"]);
+});
+
+test("privacy hides overdue alerts and completing a task clears its stale reminder", async (t) => {
+  const todos = [{ id: "p", text: "私人待办", category: "today", done: false, createdAt: 1,
+    dueDate: "2027-01-01", dueTime: "09:00", reminderEnabled: true }];
+  const page = await openDesktop(t, JSON.stringify({ todos }), false, async (page) => {
+    await page.clock.install({ time: new Date("2027-01-01T09:01:00+08:00") });
+  });
+  const alert = page.getByText(/定时提醒 · 09:00/);
+  await alert.waitFor();
+  await page.getByTitle(/隐私模式/).click();
+  await alert.waitFor({state: "detached"});
+  await page.getByRole("button", {name: "显示手账组件"}).click();
+  await alert.waitFor();
+  await page.getByTitle("私人待办", {exact: true}).click();
+  await alert.waitFor({state: "detached"});
+});
+
+test("day and night switches follow local time, catch up after sleep and stop on manual choice", async (t) => {
+  const page = await openDesktop(t, "{}", false, async (page) => {
+    await page.clock.install({ time: new Date("2027-01-31T18:59:40+08:00") });
+  });
+  const button = (name) => page.getByRole("button", {name, exact: true});
+  await button("壁纸与设置").click();
+  await button("昼夜切换").click();
+  await page.getByLabel("白天壁纸").selectOption("preset:spring-sakura");
+  const selected = (name) => page.waitForFunction(({key,name}) =>
+    JSON.parse(localStorage.getItem(key))?.wallpaper?.presetId === name, {key,name});
+  await selected("spring-sakura");
+  await page.clock.fastForward(25000);
+  await selected("starry-latte");
+  await page.clock.setSystemTime(new Date("2027-02-01T08:00:00+08:00"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await selected("spring-sakura");
+  await page.getByRole("button", {name: /^暖冬奶油粉/}).click();
+  await selected("warm-winter");
+  assert.equal(await button("手动").getAttribute("aria-pressed"), "true");
+  await page.clock.fastForward(12 * 3600000);
+  assert.equal(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).wallpaper.presetId, key), "warm-winter");
+});
+
+test("rotation follows favorites, handles next and persists the display settings", async (t) => {
+  const page = await openDesktop(t, "{}", false, async (page) => {
+    await page.clock.install({ time: new Date("2027-01-31T15:00:00+08:00") });
+  });
+  const click = (name) => page.getByRole("button", {name, exact:true}).click();
+  await click("壁纸与设置");
+  await click("收藏 晚安拿铁星夜");
+  await click("收藏 春日樱花米");
+  await click("定时轮换");
+  await page.getByLabel("轮换间隔").selectOption("5");
+  await page.getByLabel("壁纸跨屏铺满").check();
+  await page.getByLabel("自动匹配文字颜色").check();
+  await page.waitForFunction((key) => JSON.parse(localStorage.getItem(key))?.wallpaper?.autoInk, key);
+  const wp = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)).wallpaper, key);
+  assert.equal((await wp()).spanMonitors, true);
+  assert.equal((await wp()).presetId, "starry-latte");
+  await page.clock.fastForward(301000);
+  await page.getByText(/当前为「春日樱花米」/).waitFor();
+  await page.waitForFunction((key) => JSON.parse(localStorage.getItem(key)).wallpaper.presetId === "spring-sakura", key);
+  assert.equal((await wp()).presetId, "spring-sakura");
+  await click("下一张");
+  await page.waitForFunction((key) => JSON.parse(localStorage.getItem(key)).wallpaper.presetId === "starry-latte", key);
+  assert.deepEqual((await wp()).plan.favorites, ["preset:starry-latte","preset:spring-sakura"]);
+});
+
+test("built-in wallpaper search and favorites filter use the current catalog", async (t) => {
+  const page = await openDesktop(t, "{}", false, setupIpc);
+  await page.evaluate(() => {
+    window.testIpc.library = ["冬日", "夏日"].map(name => ({
+      id:"builtin:" + name + ".jpg", path: "/test.jpg", type: "static", name, fileName:name+".jpg", canSyncSystem: true,
+    }));
+  });
+  await page.getByRole("button",{name:"壁纸与设置"}).click();
+  const search = page.getByLabel("搜索内置壁纸");
+  await search.fill("冬日");
+  await page.getByRole("button",{name:"收藏 冬日.jpg"}).click();
+  assert.equal(await page.getByRole("button",{name:"收藏 夏日.jpg"}).count(),0);
+  await search.clear();
+  await page.getByRole("button",{name:"收藏 夏日.jpg"}).waitFor();
+  await page.getByLabel("仅看收藏").check();
+  assert.equal(await page.getByRole("button",{name:"收藏 夏日.jpg"}).count(),0);
+  await page.getByRole("button",{name:"取消收藏 冬日.jpg"}).waitFor();
+});
+
+test("wallpaper brightness uses the image, respects module overrides and restores manual ink", async (t) => {
+  const initial = {
+    wallpaper: {mode:"custom", customPath:"/dark.svg", customKind:"image", autoInk:true},
+    typography: {global:{primary:"#654321"}, modules:{memo:{primary:"#146382"}}},
+    layouts: {todo: {x:1100,y:10,w:330,h:430,visible:true,opacity:0}},
+  };
+  const page = await openDesktop(t, JSON.stringify(initial), false, async (page) => {
+    await page.route("**/dark.svg", (route) => route.fulfill({contentType:"image/svg+xml",
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#231C36"/></svg>'}));
+  });
+  const ink = (id) => page.locator('[data-cozy-guide-target="'+id+'"] .cozy-widget-surface')
+    .first().evaluate(el => el.style.getPropertyValue("--cozy-cocoa").toUpperCase());
+  await page.waitForFunction(() => document.querySelector('[data-cozy-guide-target="todo"] .cozy-widget-surface')?.style.getPropertyValue("--cozy-cocoa") === "#FFF9EA");
+  assert.equal(await ink("memo"), "#146382");
+  await page.getByRole("button",{name:"壁纸与设置"}).click();
+  await page.getByLabel("自动匹配文字颜色").uncheck();
+  await page.waitForFunction(() => document.querySelector('[data-cozy-guide-target="todo"] .cozy-widget-surface')?.style.getPropertyValue("--cozy-cocoa") === "#654321");
+  assert.equal(await ink("memo"), "#146382");
+});
+
+test("waking with 100 simultaneous reminders batches notification and persists all markers", async (t) => {
+  const page = await openDesktop(t, "{}", false, async (page) => {
+    await page.clock.install({time:new Date("2027-01-02T09:01:00+08:00")});
+    await setupIpc(page, Array.from({length:100}, (_,i) => ({
+      id:"t"+i, text:"事项"+i, category:"today", done:false, createdAt:1,
+      dueDate:"2027-01-02", dueTime:"09:00", reminderEnabled:true,
+    })));
+  });
+  await page.waitForFunction(() => window.testIpc.saved.todos.length === 100 &&
+    window.testIpc.saved.todos.every(t => t.lastRemindedKey === "2027-01-02 09:00"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await page.getByText(/定时提醒 · 09:00/).count(),3);
+  const notifications = await page.evaluate(() => window.testIpc.notifications);
+  assert.equal(notifications.length,1);
+  assert.match(notifications[0],/100 项待办/);
+});
+
+test("trash restore retains both records when an imported ID is already in use", async (t) => {
+  const live = { id:"same", text:"现有事项", done:false, category:"today", createdAt:1 };
+  const raw = JSON.stringify({ todos:[live], trash:[{ id:"tr", kind:"todo", title:"另一个版本",
+    deletedAt:Date.now(), payload:{...live, text:"另一个版本"} }] });
+  const page = await openDesktop(t, raw);
+  for (const name of ["壁纸与设置", "数据安全", "恢复", "关闭设置"]) {
+    await page.getByRole("button", {name, exact:true}).click();
+  }
+  await page.getByTitle("现有事项",{exact:true}).waitFor();
+  await page.getByTitle("另一个版本",{exact:true}).waitFor();
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).todos.length === 2, key);
+  const data = await page.evaluate(key => JSON.parse(localStorage.getItem(key)),key);
+  assert.notEqual(data.todos[0].id, data.todos[1].id);
+  assert.equal(data.trash.length, 0);
 });

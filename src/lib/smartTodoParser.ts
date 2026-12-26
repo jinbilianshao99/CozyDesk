@@ -11,6 +11,7 @@ export interface ParsedSmartTodo {
   reminderEnabled: boolean;
   repeat: TodoRepeatRule;
   repeatWeekday: number | null;
+  repeatMonthDay: number | null;
   priority: TodoPriority;
   tag: string | null;
   /** True when at least one smart attribute was extracted from natural text. */
@@ -141,6 +142,7 @@ export function parseSmartTodo(
   let dueTime: string | null = null;
   let reminderKeyword = false;
   let repeat: TodoRepeatRule = "none";
+  let repeatMonthDay: number | null = null;
   let repeatWeekday: number | null = null;
   let priority: TodoPriority = "normal";
   let tag: string | null = null;
@@ -211,11 +213,12 @@ export function parseSmartTodo(
   } else if (/每月/.test(working)) {
     const monthlyDayMatch = working.match(/每月(\d{1,2})[日号]?/);
     if (monthlyDayMatch) {
-      const targetDay = Math.max(1, Math.min(28, Number(monthlyDayMatch[1])));
-      const dt = new Date(now.getFullYear(), now.getMonth(), targetDay);
-      if (dt < new Date(now.getFullYear(), now.getMonth(), now.getDate())) {
-        dt.setMonth(dt.getMonth() + 1);
-      }
+      const targetDay = Math.max(1, Math.min(31, Number(monthlyDayMatch[1])));
+      repeatMonthDay = targetDay;
+      const offset = now.getDate() > targetDay ? 1 : 0;
+      const month = now.getMonth() + offset;
+      const last = new Date(now.getFullYear(), month + 1, 0).getDate();
+      const dt = new Date(now.getFullYear(), month, Math.min(targetDay, last));
       repeat = "monthly";
       dueDate = formatLocalDateKey(dt);
       matched = true;
@@ -373,6 +376,7 @@ export function parseSmartTodo(
     reminderEnabled,
     repeat,
     repeatWeekday,
+    repeatMonthDay,
     priority,
     tag,
     matched,

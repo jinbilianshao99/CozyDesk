@@ -41,6 +41,27 @@ pub(crate) fn compute_child_rect_in_parent(
     )
 }
 
+// The desktop host already represents the virtual desktop on a spanning shell.
+// Keeping the origin relative to its parent handles monitors left of the primary.
+#[cfg(any(windows, test))]
+fn wallpaper_bounds(
+    primary: (i32, i32, i32, i32),
+    host: (i32, i32, i32, i32),
+    span: bool,
+) -> (i32, i32, i32, i32) {
+    let target = if span && host.2 > host.0 && host.3 > host.1 {
+        host
+    } else {
+        primary
+    };
+    compute_child_rect_in_parent(target, host)
+}
+
+#[cfg(windows)]
+pub fn set_wallpaper_span(span: bool) {
+    platform::set_wallpaper_span(span);
+}
+
 /// Returns `true` for desktop shell / taskbar window classes that should never
 /// count as a fullscreen foreground application.
 #[cfg(test)]
@@ -122,7 +143,7 @@ mod platform {
     use core::ffi::c_void;
     use std::fs;
     use std::path::Path;
-    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use std::time::Duration;
 
     use tauri::WebviewWindow;
@@ -149,14 +170,15 @@ mod platform {
     use windows::core::w;
 
     use super::{
-        compute_child_rect_in_parent, is_ignored_shell_class_utf16,
-        is_supported_system_wallpaper_ext, rect_covers_monitor, strip_verbatim_prefix,
+        is_ignored_shell_class_utf16, is_supported_system_wallpaper_ext, rect_covers_monitor,
+        strip_verbatim_prefix, wallpaper_bounds,
     };
     use crate::error::DesktopError;
 
     const DESKTOP_SUBCLASS_ID: usize = 0xC021_DE5C;
     const WM_SPAWN_WORKER: u32 = 0x052C;
 
+    static SPAN_WALLPAPER: AtomicBool = AtomicBool::new(false);
     static WALLPAPER_HWND: AtomicIsize = AtomicIsize::new(0);
     static WALLPAPER_PARENT_HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -532,6 +554,12 @@ mod platform {
         probe_wallpaper_host(progman)
     }
 
+    pub(super) fn set_wallpaper_span(span: bool) {
+        if SPAN_WALLPAPER.swap(span, Ordering::Relaxed) != span {
+            reapply_attached_wallpaper_bounds();
+        }
+    }
+
     fn reapply_attached_wallpaper_bounds() {
         let wp_raw = WALLPAPER_HWND.load(Ordering::Relaxed);
         let parent_raw = WALLPAPER_PARENT_HWND.load(Ordering::Relaxed);
@@ -549,7 +577,7 @@ mod platform {
         if unsafe { GetWindowRect(parent_hwnd, &raw mut parent_rect) }.is_err() {
             return;
         }
-        let (x, y, w, h) = compute_child_rect_in_parent(
+        let (x, y, w, h) = wallpaper_bounds(
             (mon.left, mon.top, mon.right, mon.bottom),
             (
                 parent_rect.left,
@@ -557,6 +585,7 @@ mod platform {
                 parent_rect.right,
                 parent_rect.bottom,
             ),
+            SPAN_WALLPAPER.load(Ordering::Relaxed),
         );
         // SAFETY: Resizes our attached wallpaper window without altering z-order or focus.
         let _ = unsafe {
@@ -597,7 +626,7 @@ mod platform {
                 detail: err.to_string(),
             }
         })?;
-        let (x, y, w, h) = compute_child_rect_in_parent(
+        let (x, y, w, h) = wallpaper_bounds(
             (mon.left, mon.top, mon.right, mon.bottom),
             (
                 parent_rect.left,
@@ -605,6 +634,7 @@ mod platform {
                 parent_rect.right,
                 parent_rect.bottom,
             ),
+            SPAN_WALLPAPER.load(Ordering::Relaxed),
         );
 
         let needs_layered = matches!(host, WallpaperHost::RaisedDesktop { .. });
@@ -1170,6 +1200,18 @@ mod tests {
         assert!(is_ignored_shell_class_utf16(&tray));
         assert!(is_ignored_shell_class_utf16(&sec_tray));
         assert!(!is_ignored_shell_class_utf16(&chrome));
+    }
+
+    #[test]
+    fn wallpaper_spans_negative_desktop_and_returns_to_primary() {
+        let primary = (0, 0, 1920, 1080);
+        let host = (-1280, -400, 1920, 1080);
+        assert_eq!(wallpaper_bounds(primary, host, true), (0, 0, 3200, 1480));
+        assert_eq!(
+            wallpaper_bounds(primary, host, false),
+            (1280, 400, 1920, 1080)
+        );
+        assert_eq!(wallpaper_bounds(primary, primary, true), (0, 0, 1920, 1080));
     }
 
     #[test]

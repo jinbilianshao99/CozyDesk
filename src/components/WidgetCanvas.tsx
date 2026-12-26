@@ -105,6 +105,9 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
   const updateWidgetLayout = useJournalStore(
     (state) => state.updateWidgetLayout,
   );
+  const brightness = useDesktopStore((s) => s.wallpaperLight);
+  const veil = useJournalStore((s) => s.wallpaper.autoInk ? s.wallpaper.dimOverlay : 0);
+  const wallpaperLight = brightness === null ? null : brightness * (1 - veil) + 0.96 * veil;
   const globalPrimary = useJournalStore(
     (state) => state.typography.global.primary,
   );
@@ -125,6 +128,7 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
   const widgetStyle = useMemo(
     () =>
       buildModuleTypographyStyle({
+        wallpaperLight,
         target: id,
         global: {
           primary: globalPrimary,
@@ -138,6 +142,7 @@ const RndWidgetSlot = memo(function RndWidgetSlot({
       }),
     [
       id,
+      wallpaperLight,
       globalPrimary,
       globalSecondary,
       globalAccent,

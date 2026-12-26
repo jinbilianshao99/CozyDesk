@@ -40,6 +40,8 @@ interface DesktopStore extends DesktopModeState {
   focusToggleSeq: number;
   handledFocusToggleSeq: number;
   shortcutConflicts: ShortcutConflict[];
+  libraryScanned: boolean;
+  wallpaperLight: number | null;
   builtinWallpapers: BuiltinWallpaper[];
   builtinWallpapersLoading: boolean;
   errorMessage: string | null;
@@ -94,6 +96,8 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   focusToggleSeq: 0,
   handledFocusToggleSeq: 0,
   shortcutConflicts: [],
+  libraryScanned: false,
+  wallpaperLight: null,
   builtinWallpapers: [],
   builtinWallpapersLoading: false,
   errorMessage: null,
@@ -249,6 +253,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
           } else {
             journal.updateWallpaper({
               mode: "preset",
+              plan: wp.plan,
               builtinId: null,
               builtinPath: null,
               builtinName: null,
@@ -264,7 +269,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       set({ errorMessage: `扫描内置壁纸失败：${String(error)}` });
       return [];
     } finally {
-      set({ builtinWallpapersLoading: false });
+      set({ builtinWallpapersLoading: false, libraryScanned: true });
     }
   },
 

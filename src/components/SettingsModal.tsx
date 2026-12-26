@@ -39,34 +39,10 @@ import {
   useJournalStore,
   type JournalStoreData,
   type ParticleStyle,
-  type WallpaperPresetId,
 } from "../stores/journalStore";
 
-const PRESET_LIST: ReadonlyArray<{
-  id: WallpaperPresetId;
-  name: string;
-  desc: string;
-  swatch: string;
-}> = [
-  {
-    id: "warm-winter",
-    name: "暖冬奶油粉",
-    desc: "奶油米与暖粉雪丘",
-    swatch: "linear-gradient(135deg, #FDF6E9 0%, #F3D9D4 60%, #EBCBC4 100%)",
-  },
-  {
-    id: "spring-sakura",
-    name: "春日樱花米",
-    desc: "樱花粉与浅雾鼠尾草",
-    swatch: "linear-gradient(135deg, #FDF6E9 0%, #F5D6D3 52%, #E3EDE2 100%)",
-  },
-  {
-    id: "starry-latte",
-    name: "晚安拿铁星夜",
-    desc: "可可拿铁与微光弯月",
-    swatch: "linear-gradient(135deg, #6E5748 0%, #9B7A67 58%, #D7B4A0 100%)",
-  },
-];
+import { PRESET_LIST } from "../lib/wallpaperPlan";
+import { FavoriteToggle, WallpaperPlanPanel } from "./WallpaperPlanPanel";
 
 const PARTICLE_LIST: ReadonlyArray<{ id: ParticleStyle; label: string }> = [
   { id: "snow", label: "柔光飘雪" },
@@ -248,6 +224,8 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
     else previewDialog.current?.close();
   }, [preview]);
   const [autostart, setAutostart] = useState(false);
+  const [search, setSearch] = useState("");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [builtinFilter, setBuiltinFilter] = useState<BuiltinFilter>("all");
   const [feedback, setFeedback] = useState<{
     kind: "ok" | "err";
@@ -286,9 +264,12 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
   }, [builtinWallpapers]);
 
   const filteredBuiltinWallpapers = useMemo(() => {
-    if (builtinFilter === "all") return builtinWallpapers;
-    return builtinWallpapers.filter((item) => item.type === builtinFilter);
-  }, [builtinWallpapers, builtinFilter]);
+    const query = search.trim().toLowerCase();
+    return builtinWallpapers.filter((item) =>
+      (builtinFilter === "all" || item.type === builtinFilter) &&
+      (!favoritesOnly || wallpaper.plan.favorites.includes(item.id)) &&
+      item.fileName.toLowerCase().includes(query));
+  }, [builtinWallpapers, builtinFilter, search, favoritesOnly, wallpaper.plan.favorites]);
 
   const activeSyncPath =
     wallpaper.mode === "builtin"
@@ -696,6 +677,15 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                   </div>
                 </div>
 
+                <div className="flex gap-2 items-center text-xs">
+                  <input type="search" aria-label="搜索内置壁纸" placeholder="搜索壁纸名称或扩展名"
+                    className="flex-1 min-w-0 bg-cozy-paper border border-cozy-border rounded-lg px-3 py-1.5 select-text"
+                    value={search} onChange={(e) => setSearch(e.target.value)} />
+                  <label className="flex gap-1 items-center">
+                    <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
+                    仅看收藏
+                  </label>
+                </div>
                 {filteredBuiltinWallpapers.length > 0 ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[250px] overflow-y-auto pr-1">
                     {filteredBuiltinWallpapers.map((item) => {
@@ -704,8 +694,8 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                         (wallpaper.builtinId === item.id ||
                           wallpaper.builtinPath === item.path);
                       return (
+                        <div key={item.id} className="flex flex-col gap-1">
                         <BuiltinWallpaperCard
-                          key={item.id}
                           item={item}
                           selected={isSelected}
                           posterUrl={
@@ -715,6 +705,8 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                           }
                           onSelect={handleSelectBuiltin}
                         />
+                        <FavoriteToggle id={item.id} name={item.fileName} />
+                        </div>
                       );
                     })}
                   </div>
@@ -726,7 +718,7 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                         ? "正在扫描 data/ 目录下的壁纸素材..."
                         : builtinWallpapers.length === 0
                           ? "data/ 目录中暂未发现支持的壁纸文件（支持 PNG/JPG/JPEG/WebP/MP4/WebM）"
-                          : "当前筛选下暂无壁纸，试试切换到「全部」"}
+                          : "没有匹配的壁纸，请更换关键词或取消筛选"}
                   </div>
                 )}
 
@@ -823,6 +815,8 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                 </label>
               </div>
             </section>
+
+            <WallpaperPlanPanel />
 
             {/* Section 2: Ambient Particles */}
             <section className="space-y-2 border-t border-cozy-border/70 pt-3">

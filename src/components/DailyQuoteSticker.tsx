@@ -42,6 +42,9 @@ function getDailyQuoteIndex(date: Date): number {
 export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
   const quote = useJournalStore((state) => state.quote);
   const updateQuote = useJournalStore((state) => state.updateQuote);
+  const brightness = useDesktopStore((s) => s.wallpaperLight);
+  const veil = useJournalStore((s) => s.wallpaper.autoInk ? s.wallpaper.dimOverlay : 0);
+  const wallpaperLight = brightness === null ? null : brightness * (1 - veil) + 0.96 * veil;
   const globalPrimary = useJournalStore(
     (state) => state.typography.global.primary,
   );
@@ -65,6 +68,7 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
   const quoteStyle = useMemo(
     () =>
       buildModuleTypographyStyle({
+        wallpaperLight,
         target: "quote",
         global: {
           primary: globalPrimary,
@@ -76,6 +80,7 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
         surfaceAlpha: quote.opacity,
       }),
     [
+      wallpaperLight,
       globalPrimary,
       globalSecondary,
       globalAccent,

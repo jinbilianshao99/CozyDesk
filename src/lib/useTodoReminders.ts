@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useDesktopStore } from "../stores/desktopStore";
 import { sendGentleNotification } from "./desktopBridge";
 import { useLocalDay } from "./localDay";
 import { formatLocalDateKey } from "./smartTodoParser";
@@ -47,7 +48,7 @@ export function useTodoReminders() {
   const postponeOverdueTodos = useJournalStore(
     (state) => state.postponeOverdueTodos,
   );
-  const markTodoReminded = useJournalStore((state) => state.markTodoReminded);
+  const markTodosReminded = useJournalStore((state) => state.markTodosReminded);
 
   const [alerts, setAlerts] = useState<ActiveReminderAlert[]>([]);
 
@@ -60,74 +61,67 @@ export function useTodoReminders() {
   useEffect(() => {
     if (!hydrated) return;
 
-    const armed = todos
-      .filter(
-        (item) =>
-          !item.done &&
-          Boolean(item.reminderEnabled) &&
-          Boolean(item.remindAt || item.dueTime),
-      )
-      .map((item) => {
-        const dateKey = item.dueDate ?? todayKey;
-        const time = item.remindAt ?? item.dueTime ?? "";
-        const scheduledAt = toScheduledTimestamp(dateKey, time);
-        return { item, dateKey, time, scheduledAt };
-      })
-      .filter(
-        (entry): entry is typeof entry & { scheduledAt: number } =>
-          entry.scheduledAt !== null,
-      );
+    // A completion, reschedule or restore can invalidate an already visible alert.
+    setAlerts((prev) => {
+      if (!prev.length) return prev;
+      return prev.flatMap((alert) => {
+        const todo = todos.find((item) => item.id === alert.todoId);
+        if (!todo || todo.done || !todo.reminderEnabled || todo.lastRemindedKey !== todayKey + " " + alert.timeLabel) return [];
+        return [{ ...alert, title: todo.text, tag: todo.tag }];
+      });
+    });
 
-    if (armed.length === 0) return;
+    // The shared local-day hook re-arms tomorrow's entries at midnight.
+    const armed = todos.flatMap((item) => {
+      if (item.done || !item.reminderEnabled || (item.dueDate ?? todayKey) !== todayKey) return [];
+      const time = item.remindAt ?? item.dueTime;
+      if (!time) return [];
+      const reminderKey = todayKey + " " + time;
+      if (item.lastRemindedKey === reminderKey) return [];
+      const scheduledAt = toScheduledTimestamp(todayKey, time);
+      return scheduledAt === null ? [] : [{ item, time, scheduledAt, reminderKey }];
+    });
+    if (!armed.length) return;
 
     let timerId: number | undefined;
-
     const checkAndSchedule = () => {
       window.clearTimeout(timerId);
+      if (useJournalStore.getState().todos !== todos || formatLocalDateKey(new Date()) !== todayKey) return;
       const now = Date.now();
-      let earliestFutureMs = Number.POSITIVE_INFINITY;
-
-      for (const { item, dateKey, time, scheduledAt } of armed) {
-        const reminderKey = `${dateKey} ${time}`;
-        if (item.lastRemindedKey === reminderKey) continue;
-
-        // Fire reminders due now (or within the current day if app woke from sleep).
-        if (scheduledAt <= now) {
-          if (dateKey === todayKey) {
-            markTodoReminded(item.id, reminderKey);
-            const body = item.tag
-              ? `[${item.tag}] ${item.text}（${time}）`
-              : `${item.text}（${time}）`;
-            void sendGentleNotification("CozyDesk 待办提醒", body).catch(
-              () => {},
-            );
-            setAlerts((prev) => {
-              if (prev.some((a) => a.id === `${item.id}:${reminderKey}`)) {
-                return prev;
-              }
-              return [
-                ...prev.slice(-2),
-                {
-                  id: `${item.id}:${reminderKey}`,
-                  todoId: item.id,
-                  title: item.text,
-                  timeLabel: time,
-                  tag: item.tag,
-                },
-              ];
-            });
-          }
-        } else {
-          const delay = scheduledAt - now;
-          if (delay < earliestFutureMs) {
-            earliestFutureMs = delay;
-          }
+      let earliest = Infinity;
+      const due = new Map<string, string>();
+      const pending: ActiveReminderAlert[] = [];
+      for (const { item, time, scheduledAt, reminderKey } of armed) {
+        if (scheduledAt > now) {
+          earliest = Math.min(earliest, scheduledAt);
+          continue;
+        }
+        due.set(item.id, reminderKey);
+        if (pending.length < 3) {
+          pending.push({
+            id: item.id + ":" + reminderKey,
+            todoId: item.id,
+            title: item.text,
+            timeLabel: time,
+            tag: item.tag,
+          });
         }
       }
 
-      if (Number.isFinite(earliestFutureMs)) {
-        // Clamp sleep interval to <= 60s so clock jumps / sleep wake stay accurate.
-        const waitMs = Math.max(500, Math.min(earliestFutureMs + 250, 60_000));
+      if (due.size) {
+        // One state update and one OS notification, even after a long sleep.
+        markTodosReminded(due);
+        setAlerts((prev) => [...prev, ...pending].slice(-3));
+        if (!useDesktopStore.getState().widgetsHidden) {
+          const first = pending[0];
+          const body = due.size > 1 ? "有 " + due.size + " 项待办到点了，请查看待办清单。"
+            : (first.tag ? "[" + first.tag + "] " : "") + first.title + "（" + first.timeLabel + "）";
+          void sendGentleNotification("CozyDesk 待办提醒", body).catch(() => {});
+        }
+        return; // The changed todos array schedules the next effect.
+      }
+      if (Number.isFinite(earliest)) {
+        const waitMs = Math.max(500, Math.min(earliest - now + 250, 60_000));
         timerId = window.setTimeout(checkAndSchedule, waitMs);
       }
     };
@@ -145,7 +139,7 @@ export function useTodoReminders() {
       window.removeEventListener("focus", onWake);
       document.removeEventListener("visibilitychange", onWake);
     };
-  }, [hydrated, todos, todayKey, markTodoReminded]);
+  }, [hydrated, todos, todayKey, markTodosReminded]);
 
   const dismissAlert = useCallback((id: string) => {
     setAlerts((prev) => prev.filter((a) => a.id !== id));

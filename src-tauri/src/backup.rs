@@ -90,7 +90,7 @@ fn records<'a>(
 
 pub fn valid_time(raw: &str) -> bool {
     let b = raw.as_bytes();
-    if b.len() != 5 || b[2] != b':' {
+    if b.len() != 5 || b[2] != b':' || !b[..2].iter().chain(&b[3..]).all(u8::is_ascii_digit) {
         return false;
     }
     let Ok(hour) = raw[0..2].parse::<u32>() else {
@@ -133,6 +133,12 @@ fn valid_optional_todo_fields(v: &Value) -> bool {
     {
         return false;
     }
+    if v.get("repeatMonthDay")
+        .is_some_and(|d| !d.is_null() && !d.as_u64().is_some_and(|n| (1..=31).contains(&n)))
+        || v.get("successorCreated").is_some_and(|v| !v.is_boolean())
+    {
+        return false;
+    }
     if let Some(dow) = v.get("repeatWeekday")
         && !(dow.is_null() || dow.as_u64().is_some_and(|n| n <= 6))
     {
@@ -168,32 +174,52 @@ fn valid_optional_todo_fields(v: &Value) -> bool {
     true
 }
 
+fn valid_todo(v: &Value) -> bool {
+    text(&v["text"])
+        && v["done"].is_boolean()
+        && matches!(v["category"].as_str(), Some("today" | "longterm"))
+        && v["createdAt"].is_u64()
+        && valid_optional_todo_fields(v)
+}
+
+fn valid_plan(v: &Value) -> bool {
+    text(&v["title"])
+        && color(v)
+        && v["stars"]
+            .as_f64()
+            .is_some_and(|n| (0.0..=5.0).contains(&n) && (n * 2.0).fract() == 0.0)
+}
+
+fn valid_memo(v: &Value) -> bool {
+    v["title"].is_string()
+        && v["content"].is_string()
+        && matches!(v["theme"].as_str(), Some("cream" | "sakura" | "mint"))
+        && v["updatedAt"].is_u64()
+}
+
+fn valid_countdown(v: &Value) -> bool {
+    text(&v["title"]) && color(v) && v["targetDate"].as_str().is_some_and(valid_date)
+}
+
+fn valid_schedule(v: &Value) -> bool {
+    text(&v["title"])
+        && color(v)
+        && v["date"].as_str().is_some_and(valid_date)
+        && v["startTime"].as_str().is_some_and(valid_time)
+        && v.get("endTime")
+            .is_none_or(|e| e.is_null() || e.as_str().is_some_and(valid_time))
+        && v.get("done").is_none_or(Value::is_boolean)
+}
+
 /// All released v1 backups share the journal collections. Older optional
 /// presentation fields are normalized by the frontend after validation.
 pub fn validate(data: &Value) -> Result<(), DesktopError> {
     if data["version"].as_u64() != Some(1) {
         return Err(invalid("请选择 CozyDesk 版本 1 的手账备份"));
     }
-    records(data, "todos", |v| {
-        text(&v["text"])
-            && v["done"].is_boolean()
-            && matches!(v["category"].as_str(), Some("today" | "longterm"))
-            && v["createdAt"].is_u64()
-            && valid_optional_todo_fields(v)
-    })?;
-    records(data, "plans", |v| {
-        text(&v["title"])
-            && color(v)
-            && v["stars"]
-                .as_f64()
-                .is_some_and(|n| (0.0..=5.0).contains(&n) && (n * 2.0).fract() == 0.0)
-    })?;
-    let memos = records(data, "memos", |v| {
-        v["title"].is_string()
-            && v["content"].is_string()
-            && matches!(v["theme"].as_str(), Some("cream" | "sakura" | "mint"))
-            && v["updatedAt"].is_u64()
-    })?;
+    records(data, "todos", valid_todo)?;
+    records(data, "plans", valid_plan)?;
+    let memos = records(data, "memos", valid_memo)?;
     if !data["activeMemoId"]
         .as_str()
         .is_some_and(|id| memos.contains(id))
@@ -217,30 +243,26 @@ pub fn validate(data: &Value) -> Result<(), DesktopError> {
         }
     }
     if data.get("countdowns").is_some() {
-        records(data, "countdowns", |v| {
-            text(&v["title"]) && color(v) && v["targetDate"].as_str().is_some_and(valid_date)
-        })?;
+        records(data, "countdowns", valid_countdown)?;
     }
     if data.get("trash").is_some() {
         records(data, "trash", |v| {
-            matches!(
-                v["kind"].as_str(),
-                Some("todo" | "memo" | "plan" | "countdown" | "schedule")
-            ) && v["title"].is_string()
+            let payload = &v["payload"];
+            v["title"].is_string()
                 && v["deletedAt"].is_u64()
-                && v["payload"].is_object()
+                && text(&payload["id"])
+                && match v["kind"].as_str() {
+                    Some("todo") => valid_todo(payload),
+                    Some("memo") => valid_memo(payload),
+                    Some("plan") => valid_plan(payload),
+                    Some("countdown") => valid_countdown(payload),
+                    Some("schedule") => valid_schedule(payload),
+                    _ => false,
+                }
         })?;
     }
     if data.get("scheduleItems").is_some() {
-        records(data, "scheduleItems", |v| {
-            text(&v["title"])
-                && color(v)
-                && v["date"].as_str().is_some_and(valid_date)
-                && v["startTime"].as_str().is_some_and(valid_time)
-                && v.get("endTime")
-                    .is_none_or(|e| e.is_null() || e.as_str().is_some_and(valid_time))
-                && v.get("done").is_none_or(Value::is_boolean)
-        })?;
+        records(data, "scheduleItems", valid_schedule)?;
     }
     for field in [
         "wallpaper",
@@ -559,6 +581,24 @@ pub(crate) mod tests {
         data["shortcuts"] = json!({"enabled": true});
         data["backupConfig"] = json!({"customDir": null});
         validate(&data).unwrap();
+    }
+
+    #[test]
+    fn rejects_malformed_trash_before_it_can_be_restored() {
+        for kind in ["todo", "memo", "plan", "countdown", "schedule"] {
+            let mut data = journal("原文");
+            data["trash"] = json!([{"id":"trash1","kind":kind,"title":"旧记录","deletedAt":1,"payload":{"id":"x"}}]);
+            assert!(validate(&data).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_noncanonical_times_and_invalid_recurrence() {
+        assert!(!valid_time("+1:00"));
+        assert!(!valid_time("01:+1"));
+        let mut data = journal("原文");
+        data["todos"][0]["repeatMonthDay"] = json!(32);
+        assert!(validate(&data).is_err());
     }
 
     #[test]

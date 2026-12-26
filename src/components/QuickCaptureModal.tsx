@@ -89,6 +89,7 @@ export const QuickCaptureModal = memo(function QuickCaptureModal() {
           remindAt: parsed.remindAt,
           reminderEnabled: parsed.reminderEnabled,
           repeat: parsed.repeat,
+          repeatMonthDay: parsed.repeatMonthDay,
           repeatWeekday: parsed.repeatWeekday,
           priority,
           tag,

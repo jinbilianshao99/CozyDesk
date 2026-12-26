@@ -123,6 +123,7 @@ export function computeNextRepeatDate(
   repeat: TodoRepeatRule,
   repeatWeekday: number | null | undefined,
   todayKey: string,
+  repeatMonthDay?: number | null,
 ): string {
   const baseKey =
     currentDueDate && currentDueDate >= todayKey ? currentDueDate : todayKey;
@@ -150,7 +151,7 @@ export function computeNextRepeatDate(
     return formatLocalDateKey(addDaysToDate(base, 7));
   }
   if (repeat === "monthly") {
-    const day = base.getDate();
+    const day = repeatMonthDay ?? base.getDate();
     const targetMonth = new Date(base.getFullYear(), base.getMonth() + 1, 1);
     const maxDay = new Date(
       targetMonth.getFullYear(),

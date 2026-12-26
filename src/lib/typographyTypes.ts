@@ -404,10 +404,18 @@ export function buildModuleTypographyStyle(params: {
   override?: ModuleFontColors;
   calendar?: CalendarHighlightColors | null;
   surfaceAlpha?: number;
+  wallpaperLight?: number | null;
 }): CSSProperties {
   const { target, global, textShadow, override, calendar, surfaceAlpha } =
     params;
-  const resolved = resolveModuleFontColors(global, override);
+  const light = params.wallpaperLight;
+  const alpha = surfaceAlpha ?? 1;
+  // Account for the cream card over the image; explicit module choices still win.
+  const palette = light == null ? global
+    : light * (1 - alpha) + 0.96 * alpha < 0.54
+      ? { primary: "#FFF9EA", secondary: "#FFECCD", accent: "#FFD599" }
+      : { primary: "#53382F", secondary: "#705043", accent: "#AD4345" };
+  const resolved = resolveModuleFontColors(palette, override);
 
   const vars: Record<string, string> = {
     "--cozy-cocoa": resolved.primary,

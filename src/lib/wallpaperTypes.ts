@@ -6,7 +6,45 @@ export type WallpaperPresetId =
   | "starry-latte";
 export type ParticleStyle = "snow" | "stardust" | "petals";
 
+export interface WallpaperPlan {
+  mode: "off" | "rotate" | "dayNight";
+  interval: number;
+  startedAt: number;
+  dayTime: string;
+  nightTime: string;
+  dayId: string;
+  nightId: string;
+  favorites: string[];
+}
+
+export const ROTATION_MINUTES = [5, 15, 30, 60, 180, 360];
+const validClock = (value: unknown): value is string =>
+  typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
+export function normalizePlan(raw: unknown): WallpaperPlan {
+  const plan = raw && typeof raw === "object" ? raw as Partial<WallpaperPlan> : {};
+  const dayTime = validClock(plan.dayTime) ? plan.dayTime : "07:00";
+  const nightTime = validClock(plan.nightTime) ? plan.nightTime : "19:00";
+  const validId = (id: unknown): id is string =>
+    typeof id === "string" && id.length <= 320 && /^(preset:|builtin:|custom$)/.test(id);
+  return {
+    mode: plan.mode === "rotate" || plan.mode === "dayNight" ? plan.mode : "off",
+    interval: plan.interval && ROTATION_MINUTES.includes(plan.interval) ? plan.interval : 30,
+    startedAt: typeof plan.startedAt === "number" && Number.isSafeInteger(plan.startedAt) &&
+      plan.startedAt >= 0 && plan.startedAt <= Date.now() ? plan.startedAt : 0,
+    dayTime,
+    nightTime: nightTime !== dayTime ? nightTime : dayTime === "19:00" ? "07:00" : "19:00",
+    dayId: validId(plan.dayId) ? plan.dayId : "preset:warm-winter",
+    nightId: validId(plan.nightId) ? plan.nightId : "preset:starry-latte",
+    favorites: Array.isArray(plan.favorites)
+      ? [...new Set(plan.favorites.slice(0, 128).filter(validId))] : [],
+  };
+}
+
 export interface WallpaperSettings {
+  plan: WallpaperPlan;
+  autoInk: boolean;
+  spanMonitors: boolean;
   mode: WallpaperMode;
   presetId: WallpaperPresetId;
   builtinId: string | null;
@@ -48,6 +86,9 @@ export function clampDimOverlay(value: number): number {
 
 export function createDefaultWallpaperSettings(): WallpaperSettings {
   return {
+    plan: normalizePlan(null),
+    autoInk: false,
+    spanMonitors: false,
     mode: "preset",
     presetId: "warm-winter",
     builtinId: null,
@@ -107,6 +148,9 @@ export function normalizeWallpaper(raw: unknown): WallpaperSettings {
         : mode;
 
   return {
+    plan: normalizePlan(obj.plan),
+    autoInk: obj.autoInk === true,
+    spanMonitors: obj.spanMonitors === true,
     mode: resolvedMode,
     presetId:
       typeof obj.presetId === "string" && VALID_PRESETS.has(obj.presetId)
@@ -144,6 +188,14 @@ export function isSameWallpaper(
   b: WallpaperSettings,
 ): boolean {
   return (
+    a.autoInk === b.autoInk &&
+    a.spanMonitors === b.spanMonitors &&
+    (a.plan === b.plan || (a.plan.mode === b.plan.mode &&
+      a.plan.interval === b.plan.interval && a.plan.startedAt === b.plan.startedAt &&
+      a.plan.dayTime === b.plan.dayTime && a.plan.nightTime === b.plan.nightTime &&
+      a.plan.dayId === b.plan.dayId && a.plan.nightId === b.plan.nightId &&
+      a.plan.favorites.length === b.plan.favorites.length &&
+      a.plan.favorites.every((id, i) => id === b.plan.favorites[i]))) &&
     a.mode === b.mode &&
     a.presetId === b.presetId &&
     a.builtinId === b.builtinId &&

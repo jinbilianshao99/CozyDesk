@@ -79,6 +79,7 @@ const TodoQuickInput = memo(function TodoQuickInput({
         remindAt: res.remindAt,
         reminderEnabled: res.reminderEnabled,
         repeat: res.repeat,
+        repeatMonthDay: res.repeatMonthDay,
         repeatWeekday: res.repeatWeekday,
         priority: res.priority,
         tag: res.tag,

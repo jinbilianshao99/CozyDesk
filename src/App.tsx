@@ -1,3 +1,4 @@
+import { WallpaperController } from "./components/WallpaperController";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Check, X } from "lucide-react";
 import { DailyQuoteSticker } from "./components/DailyQuoteSticker";
@@ -53,9 +54,6 @@ function nodeAffectsInteractive(
 
 export default function App() {
   const initSync = useDesktopStore((state) => state.initSync);
-  const refreshBuiltinWallpapers = useDesktopStore(
-    (state) => state.refreshBuiltinWallpapers,
-  );
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const clickThrough = useDesktopStore((state) => state.clickThrough);
   const settingsOpen = useDesktopStore((state) => state.settingsOpen);
@@ -222,14 +220,6 @@ export default function App() {
       useDesktopStore.setState({ errorMessage: `无法读取恢复提示：${String(error)}` });
     });
   }, [hydrated, isTauri]);
-
-  // Only a built-in wallpaper needs its saved path reconciled on startup.
-  // Opening Settings performs a fresh scan for all other modes.
-  useEffect(() => {
-    if (hydrated && useJournalStore.getState().wallpaper.mode === "builtin") {
-      void refreshBuiltinWallpapers();
-    }
-  }, [hydrated, refreshBuiltinWallpapers]);
 
   // Flush layout coordinates immediately whenever user switches back to locked mode.
   useEffect(() => {
@@ -415,6 +405,7 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen bg-transparent overflow-hidden">
+      <WallpaperController />
       {showFallbackWallpaper && <WallpaperLayer />}
       {showMainCanvas && <WallpaperCanvas />}
       {!widgetsHidden && <DailyQuoteSticker />}
@@ -430,7 +421,7 @@ export default function App() {
           显示手账组件
         </button>
       )}
-      {reminderAlerts.length > 0 && (
+      {!widgetsHidden && reminderAlerts.length > 0 && (
         <div
           role="status"
           aria-live="polite"
@@ -457,7 +448,8 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      toggleTodo(alert.todoId);
+                      const item = useJournalStore.getState().todos.find((todo) => todo.id === alert.todoId);
+                      if (item && !item.done) toggleTodo(item.id);
                       dismissAlert(alert.id);
                     }}
                     className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[10px] font-semibold"
