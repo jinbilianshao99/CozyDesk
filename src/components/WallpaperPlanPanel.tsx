@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useJournalStore } from "../stores/journalStore";
 import { useDesktopStore } from "../stores/desktopStore";
 import { wallpaperChoices, scheduledWallpaper } from "../lib/wallpaperPlan";
@@ -24,7 +24,7 @@ export function FavoriteToggle({ id, name }: { id: string; name: string }) {
   );
 }
 
-export function WallpaperPlanPanel() {
+export const WallpaperPlanPanel = memo(function WallpaperPlanPanel() {
   const wp = useJournalStore((s) => s.wallpaper);
   const update = useJournalStore((s) => s.updateWallpaper);
   const library = useDesktopStore((s) => s.builtinWallpapers);
@@ -32,8 +32,15 @@ export function WallpaperPlanPanel() {
   const light = useDesktopStore((s) => s.wallpaperLight);
   const [error, setError] = useState("");
   const { plan } = wp;
-  const choices = wallpaperChoices(library, wp.customPath ? wp.customFileName || "本地媒体" : null);
-  const selected = choices.filter((c) => plan.favorites.includes(c.id));
+  const customLabel = wp.customPath ? wp.customFileName || "本地媒体" : null;
+  const choices = useMemo(
+    () => wallpaperChoices(library, customLabel),
+    [library, customLabel],
+  );
+  const selected = useMemo(
+    () => choices.filter((c) => plan.favorites.includes(c.id)),
+    [choices, plan.favorites],
+  );
   const patch = (change: Partial<WallpaperPlan>) => {
     const next = { ...plan, ...change };
     if (next.dayTime === next.nightTime || !next.dayTime || !next.nightTime) {
@@ -116,4 +123,4 @@ export function WallpaperPlanPanel() {
       </div>
     </section>
   );
-}
+});

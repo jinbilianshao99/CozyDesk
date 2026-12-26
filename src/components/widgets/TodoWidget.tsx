@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -192,6 +193,21 @@ const TodoDetailEditor = memo(function TodoDetailEditor({
 
   const [title, setTitle] = useState(item.text);
   const [subtaskDraft, setSubtaskDraft] = useState("");
+
+  useEffect(() => {
+    setTitle(item.text);
+  }, [item.text]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const handleSaveTitle = () => {
     const trimmed = title.trim();
@@ -1066,6 +1082,7 @@ export const TodoWidget = memo(function TodoWidget() {
 
       {editingItem && (
         <TodoDetailEditor
+          key={editingItem.id}
           item={editingItem}
           customTags={todoSettings.customTags}
           onClose={() => setEditingId(null)}

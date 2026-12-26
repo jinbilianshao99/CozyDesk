@@ -1,20 +1,28 @@
-import { useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { isTauriRuntime, toAssetUrl } from "../lib/desktopBridge";
 import { scheduledWallpaper, wallpaperChoices } from "../lib/wallpaperPlan";
 import { useDesktopStore } from "../stores/desktopStore";
 import { useJournalStore } from "../stores/journalStore";
 
 // A single timer follows the next switch. Focus and visibility events catch up after sleep.
-export function WallpaperController() {
-  const wp = useJournalStore((s) => s.wallpaper);
+export const WallpaperController = memo(function WallpaperController() {
+  const plan = useJournalStore((s) => s.wallpaper.plan);
+  const autoInk = useJournalStore((s) => s.wallpaper.autoInk);
+  const mode = useJournalStore((s) => s.wallpaper.mode);
+  const presetId = useJournalStore((s) => s.wallpaper.presetId);
+  const builtinType = useJournalStore((s) => s.wallpaper.builtinType);
+  const builtinName = useJournalStore((s) => s.wallpaper.builtinName);
+  const builtinPath = useJournalStore((s) => s.wallpaper.builtinPath);
+  const customPath = useJournalStore((s) => s.wallpaper.customPath);
+  const customFileName = useJournalStore((s) => s.wallpaper.customFileName);
+  const customKind = useJournalStore((s) => s.wallpaper.customKind);
   const update = useJournalStore((s) => s.updateWallpaper);
   const library = useDesktopStore((s) => s.builtinWallpapers);
   const scanned = useDesktopStore((s) => s.libraryScanned);
   const refresh = useDesktopStore((s) => s.refreshBuiltinWallpapers);
-  const { plan } = wp;
-  const customName = wp.customPath ? wp.customFileName || "本地媒体" : null;
+  const customName = customPath ? customFileName || "本地媒体" : null;
   const choices = useMemo(() => wallpaperChoices(library, customName), [library, customName]);
-  const needsCatalog = wp.mode === "builtin" || (plan.mode !== "off" &&
+  const needsCatalog = mode === "builtin" || (plan.mode !== "off" &&
     [plan.dayId, plan.nightId, ...plan.favorites].some((id) => id.startsWith("builtin:")));
 
   useEffect(() => {
@@ -47,15 +55,15 @@ export function WallpaperController() {
     };
   }, [choices, plan, update, scanned, needsCatalog]);
 
-  const poster = wp.mode === "builtin" && wp.builtinType === "video"
-    ? library.find((item) => item.type === "static" && item.name === wp.builtinName) : null;
-  const path = wp.mode === "builtin" ? poster?.path ?? wp.builtinPath
-    : wp.mode === "custom" ? wp.customPath : null;
-  const video = wp.mode === "custom" ? wp.customKind === "video" : !poster && wp.builtinType === "video";
+  const poster = mode === "builtin" && builtinType === "video"
+    ? library.find((item) => item.type === "static" && item.name === builtinName) : null;
+  const path = mode === "builtin" ? poster?.path ?? builtinPath
+    : mode === "custom" ? customPath : null;
+  const video = mode === "custom" ? customKind === "video" : !poster && builtinType === "video";
   useEffect(() => {
     const set = (brightness: number | null) => useDesktopStore.setState({ wallpaperLight: brightness });
-    if (!wp.autoInk || wp.mode === "transparent") return set(null);
-    if (wp.mode === "preset") return set(wp.presetId === "starry-latte" ? 0.43 : 0.92);
+    if (!autoInk || mode === "transparent") return set(null);
+    if (mode === "preset") return set(presetId === "starry-latte" ? 0.43 : 0.92);
     set(null);
     if (!path || (!isTauriRuntime() && !path.startsWith("/"))) return;
     const media = video ? document.createElement("video") : new Image();
@@ -94,6 +102,6 @@ export function WallpaperController() {
     media.onerror = release;
     media.src = toAssetUrl(path);
     return () => { if (!disposed) release(); };
-  }, [wp.autoInk, wp.mode, wp.presetId, path, video]);
+  }, [autoInk, mode, presetId, path, video]);
   return null;
-}
+});

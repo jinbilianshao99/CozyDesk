@@ -61,11 +61,44 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
   const liquidTopY = 84 - fillRatio * 42; // mug interior spans y=42..84
   const showSteam = isRunning && !(isFullscreenPaused && pauseOnFullscreen);
 
+  // Align countdown display updates to exact second boundaries and pause UI
+  // ticks while hidden or fullscreen-paused (completion stays tracked by useFocusTimer).
   useEffect(() => {
     if (!end) return;
-    const id = window.setInterval(() => tick(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [end]);
+    let timerId = 0;
+    const sleepPaused = isFullscreenPaused && pauseOnFullscreen;
+
+    const scheduleNext = () => {
+      window.clearTimeout(timerId);
+      if (document.hidden || sleepPaused) return;
+      const leftMs = end - Date.now();
+      if (leftMs <= 0) {
+        tick(Date.now());
+        return;
+      }
+      const delay = Math.min(leftMs, Math.max(50, leftMs % 1000 || 1000));
+      timerId = window.setTimeout(() => {
+        tick(Date.now());
+        scheduleNext();
+      }, delay);
+    };
+
+    const onVisible = () => {
+      if (!document.hidden && !sleepPaused) {
+        tick(Date.now());
+        scheduleNext();
+      }
+    };
+
+    scheduleNext();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      window.clearTimeout(timerId);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [end, isFullscreenPaused, pauseOnFullscreen]);
 
   useEffect(() => {
     if (consumeFocusToggle()) toggleTimer();

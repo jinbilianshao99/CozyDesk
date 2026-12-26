@@ -1,7 +1,7 @@
 import { WallpaperController } from "./components/WallpaperController";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Check, X } from "lucide-react";
 import { DailyQuoteSticker } from "./components/DailyQuoteSticker";
+import { DesktopNotifications } from "./components/DesktopNotifications";
 import { ModeIndicatorBar } from "./components/ModeIndicatorBar";
 import { WallpaperCanvas } from "./components/WallpaperCanvas";
 import { WallpaperLayer } from "./components/WallpaperLayer";
@@ -14,10 +14,6 @@ import {
   takeRecoveryNotice,
   type InteractiveRect,
 } from "./lib/desktopBridge";
-import { useCareReminders } from "./lib/useCareReminders";
-import { CARE } from "./lib/care";
-import { useFocusTimer } from "./lib/useFocusTimer";
-import { useTodoReminders } from "./lib/useTodoReminders";
 import { useDesktopStore } from "./stores/desktopStore";
 import { useJournalStore } from "./stores/journalStore";
 
@@ -78,10 +74,6 @@ export default function App() {
   const loadError = useJournalStore((state) => state.hydrated ? null : state.saveError);
   const wallpaperMode = useJournalStore((state) => state.wallpaper.mode);
   const flushSave = useJournalStore((state) => state.flushSave);
-  const toggleTodo = useJournalStore((state) => state.toggleTodo);
-  const care = useCareReminders();
-  useFocusTimer();
-  const { alerts: reminderAlerts, dismissAlert } = useTodoReminders();
 
   const [exploring, setExploring] = useState(false);
   const showExplorer = useCallback(() => setExploring(true), []);
@@ -452,78 +444,7 @@ export default function App() {
           显示手账组件
         </button>
       )}
-      {!widgetsHidden && (care.alert.length > 0 || reminderAlerts.length > 0) && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-cozy-interactive="true"
-          className="fixed bottom-5 right-5 z-[75] flex flex-col gap-2 max-w-[320px]"
-        >
-          {care.alert.length > 0 && (
-            <div className="rounded-2xl cozy-opaque-popover border border-cozy-mint-border shadow-journal p-3 text-xs text-cozy-cocoa">
-              {care.alert.map((type) => (
-                <div className="mb-2" key={type}>
-                  <b>{CARE[type].name}</b>
-                  <p className="mt-1">{CARE[type].tip}</p>
-                </div>
-              ))}
-              <div className="flex gap-2 items-center">
-                <button className="px-2 py-1 rounded-lg bg-cozy-mint" onClick={care.dismiss}>知道了</button>
-                <button className="px-2 py-1 rounded-lg bg-cozy-beige" onClick={care.snooze}>10 分钟后提醒</button>
-                <button onClick={() => useJournalStore.getState().updateCare({pausedUntil: Date.now() + 3600000})}>暂停 1 小时</button>
-              </div>
-            </div>
-          )}
-          {reminderAlerts.map((alert) => (
-            <div
-              key={alert.id}
-              className="rounded-2xl cozy-opaque-popover border-[1.5px] border-cozy-peach/70 shadow-journal px-3.5 py-2.5 flex items-start gap-2.5 text-cozy-cocoa"
-            >
-              <div className="w-7 h-7 rounded-xl bg-cozy-star/35 border border-cozy-star-stroke/50 flex items-center justify-center shrink-0 mt-0.5">
-                <Bell className="w-3.5 h-3.5 text-cozy-cocoa" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[10px] font-semibold text-cozy-coral">
-                  定时提醒 · {alert.timeLabel}
-                  {alert.tag ? ` · #${alert.tag}` : ""}
-                </div>
-                <div className="text-xs font-semibold truncate mt-0.5">
-                  {alert.title}
-                </div>
-                <div className="mt-1.5 flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const item = useJournalStore.getState().todos.find((todo) => todo.id === alert.todoId);
-                      if (item && !item.done) toggleTodo(item.id);
-                      dismissAlert(alert.id);
-                    }}
-                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[10px] font-semibold"
-                  >
-                    <Check className="w-2.5 h-2.5" />
-                    标记完成
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => dismissAlert(alert.id)}
-                    className="px-2 py-0.5 rounded-lg bg-cozy-beige hover:bg-cozy-sakura/55 border border-cozy-border text-[10px] text-cozy-latte"
-                  >
-                    知道了
-                  </button>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭提醒"
-                onClick={() => dismissAlert(alert.id)}
-                className="text-cozy-latte hover:text-cozy-cocoa"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      <DesktopNotifications />
       {hasOpenedQuickCapture && (
         <Suspense fallback={null}>
           <LazyQuickCaptureModal />

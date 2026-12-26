@@ -133,8 +133,15 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar({ openJournal }: 
           )}
 
           {backupWarning && saveStatus !== "error" ?
-            <button type="button" className="text-cozy-coral" title="手账已保存，点此查看备份异常"
-              onClick={() => useDesktopStore.getState().openSettingsAt("safety")}>备份异常</button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-cozy-coral/12 border-cozy-coral/35 text-cozy-coral hover:bg-cozy-coral/20 transition-colors"
+              title="手账已保存，点此查看备份异常"
+              onClick={() => useDesktopStore.getState().openSettingsAt("safety")}
+            >
+              <CloudOff className="w-3 h-3" />
+              备份异常
+            </button>
           : <span
             title={
               saveError ??

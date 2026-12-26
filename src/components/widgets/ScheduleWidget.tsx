@@ -116,6 +116,15 @@ export const ScheduleWidget = memo(function ScheduleWidget() {
     return entries;
   }, [scheduleItems, todos, todayKey]);
 
+  const completedCount = useMemo(
+    () => timeline.filter((e) => e.done).length,
+    [timeline],
+  );
+  const nextPendingKey = useMemo(() => {
+    const next = timeline.find((e) => !e.done);
+    return next ? `${next.source}:${next.id}` : null;
+  }, [timeline]);
+
   const handleAdd = () => {
     const trimmed = title.trim();
     if (!trimmed) return;
@@ -187,7 +196,11 @@ export const ScheduleWidget = memo(function ScheduleWidget() {
               />
             ))}
           </div>
-          <span>共 {timeline.length} 项安排</span>
+          <span>
+            {timeline.length > 0
+              ? `已完成 ${completedCount}/${timeline.length}`
+              : "共 0 项安排"}
+          </span>
         </div>
       </div>
 
@@ -212,16 +225,18 @@ export const ScheduleWidget = memo(function ScheduleWidget() {
           <ol className="relative border-l-[1.5px] border-cozy-border/90 ml-2 pl-3 space-y-2">
             {timeline.map((entry) => {
               const isTodo = entry.source === "todo";
+              const entryKey = `${entry.source}:${entry.id}`;
+              const isNext = entryKey === nextPendingKey;
               const dotCls = isTodo
                 ? "bg-cozy-sky"
                 : DOT_COLOR_CLASS[entry.color];
               return (
                 <li
-                  key={`${entry.source}:${entry.id}`}
+                  key={entryKey}
                   className="group relative flex items-start justify-between gap-1.5"
                 >
                   <span
-                    className={`absolute -left-[18.5px] top-1.5 w-2.5 h-2.5 rounded-full border-2 border-cozy-paper ${dotCls}`}
+                    className={`absolute -left-[18.5px] top-1.5 w-2.5 h-2.5 rounded-full border-2 border-cozy-paper ${dotCls} ${isNext ? "ring-2 ring-cozy-peach/45" : ""}`}
                   />
 
                   <button
@@ -235,7 +250,7 @@ export const ScheduleWidget = memo(function ScheduleWidget() {
                         recordInteraction("今日日程：切换日程完成状态");
                       }
                     }}
-                    className="flex-1 min-w-0 text-left flex flex-col gap-0.5 rounded-lg px-2 py-1 hover:bg-cozy-beige/55 transition-colors"
+                    className={`flex-1 min-w-0 text-left flex flex-col gap-0.5 rounded-lg px-2 py-1 transition-colors ${isNext ? "bg-cozy-sakura/25 border border-cozy-peach/40" : "hover:bg-cozy-beige/55 border border-transparent"}`}
                   >
                     <div className="flex items-center gap-1.5 text-[10px]">
                       <span className="font-display font-semibold text-cozy-cocoa">
