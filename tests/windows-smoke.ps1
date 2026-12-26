@@ -63,6 +63,15 @@ $fixture = @{
         plan = @{ mode = 'off'; favorites = @('preset:warm-winter','preset:spring-sakura') }
     }
     quote = @{ hidden = $true }
+    careReminders = @{
+        intervals = @{ stretch = 60; water = 45; eyes = 20 }
+        start = '09:00'; end = '18:00'; weekdays = $true
+        pausedUntil = [DateTimeOffset]::Now.AddMinutes(30).ToUnixTimeMilliseconds()
+    }
+    pomodoro = @{
+        focusMinutes = 25; breakMinutes = 5; completedSessions = 4
+        timer = @{ phase = 'focus'; remainingMs = 1500000; endsAt = [DateTimeOffset]::Now.AddMinutes(-5).ToUnixTimeMilliseconds() }
+    }
     scheduleItems = @(@{ id = 's'; title = 'smoke'; date = '2028-02-29'; startTime = '10:00'; color = 'pink'; done = $false })
     shortcuts = @{ enabled = $false; bindings = @{} }
 }
@@ -95,6 +104,12 @@ foreach ($scenario in 'normal', 'recovery') {
         foreach ($path in $store, $checkpoint) {
             $journal = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
             if ($journal.memos[0].content -ne 'isolated') { throw "Bad journal in $scenario" }
+            if ($journal.careReminders.intervals.water -ne 45 -or
+                $journal.careReminders.pausedUntil -ne $fixture.careReminders.pausedUntil -or
+                $journal.pomodoro.completedSessions -ne 5 -or $journal.pomodoro.timer.phase -ne 'break' -or
+                $null -ne $journal.pomodoro.timer.endsAt) {
+                throw "Lost reminder settings or incorrectly replayed a completed timer in $scenario"
+            }
             if (!$journal.wallpaper.spanMonitors -or $journal.wallpaper.plan.favorites.Count -ne 2 -or
                 $journal.scheduleItems[0].date -ne '2028-02-29') {
                 throw "Wallpaper settings or schedule lost in $scenario"

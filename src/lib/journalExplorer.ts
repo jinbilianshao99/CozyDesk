@@ -124,10 +124,10 @@ export function weekOf(entries: Entry[], today: Date, offset: number) {
   return { days, ordered, completed, pending, schedules };
 }
 
-export function weeklyReport(week: ReturnType<typeof weekOf>) {
+export function weeklyReport(week: ReturnType<typeof weekOf>, focusMinutes: number) {
   const lines = ["每周回顾  " + week.days[0].key + " 至 " + week.days[6].key,
     "完成待办 " + week.completed.length + " 项，待完成 " + week.pending.length +
-      " 项，日程 " + week.schedules.length + " 项"];
+      " 项，日程 " + week.schedules.length + " 项，专注 " + focusMinutes + " 分钟"];
   for (const day of week.days) {
     const items = day.entries.filter((e) => e.kind === "schedule" ||
       (e.kind === "todo" && (!e.done || e.completed)));

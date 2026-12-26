@@ -60,6 +60,10 @@ function Details({row, today, tomorrow, close}: {
 }) {
   const state = useJournalStore.getState;
   const todo = row.todo;
+  const activeTimer = useJournalStore((s) => {
+    const { timer, focusMinutes, breakMinutes } = s.pomodoro;
+    return !!timer && (!!timer.endsAt || timer.remainingMs < (timer.phase === "focus" ? focusMinutes : breakMinutes) * 60000);
+  });
   const canMove = todo && !todo.done && (!todo.dueDate || todo.dueDate <= today);
   const showMemo = () => {
     const journal = state();
@@ -97,6 +101,17 @@ function Details({row, today, tomorrow, close}: {
       )}
       <div className="flex flex-wrap gap-2">
         {row.kind === "memo" && <button className={button} onClick={showMemo}><BookOpen size={15}/>打开便签</button>}
+        {todo && !todo.done && <button className={button} onClick={() => {
+          const journal = state();
+          if (!activeTimer) {
+            const remainingMs = journal.pomodoro.focusMinutes * 60000;
+            journal.updatePomodoro({timer: {
+              todoId: todo.id, phase: "focus", remainingMs, endsAt: Date.now() + remainingMs,
+            }});
+          }
+          journal.updateWidgetLayout("pomodoro", {visible:true});
+          close();
+        }}>{activeTimer ? "查看当前计时" : "开始专注"}</button>}
         {(todo || row.kind === "schedule") && (
           <button className={button} onClick={() => todo ? state().toggleTodo(todo.id) : state().toggleScheduleItem(row.id)}>
             <Check size={15}/>{row.done ? "恢复为未完成" : "标记完成"}
@@ -212,6 +227,8 @@ export default function JournalExplorer({onClose}: {onClose: () => void}) {
 
   const undo = useJournalStore((s) => s.undo);
   const undoLabel = useJournalStore((s) => s.undoLabel);
+  const dailyMinutes = useJournalStore((s) => s.pomodoro.dailyMinutes);
+  const focusMinutes = week.days.reduce((sum, day) => sum + (dailyMinutes[day.key] ?? 0), 0);
   const weekStart = week.days[0].key;
   const weekEnd = week.days[6].key;
   const heading = mode === "search" ? "搜索手账" : mode === "week" ? "每周安排" : "周报预览";
@@ -246,7 +263,7 @@ export default function JournalExplorer({onClose}: {onClose: () => void}) {
             <X size={18}/>
           </button>
         </header>
-        {mode === "report" ? <Report text={weeklyReport(week)} back={() => setMode("week")}/> : <>
+        {mode === "report" ? <Report text={weeklyReport(week, focusMinutes)} back={() => setMode("week")}/> : <>
           {mode === "search" ? (
             <div className="px-4 sm:px-6 py-4 space-y-3">
               <div className="flex items-center gap-2 rounded-xl bg-white/60 border border-cozy-border px-3 focus-within:border-cozy-peach">
@@ -297,6 +314,7 @@ export default function JournalExplorer({onClose}: {onClose: () => void}) {
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs text-cozy-latte">
+                <span>专注 {focusMinutes} 分钟</span>
                 <span>全周完成待办 <b>{week.completed.length}</b></span>
                 <span>待完成 <b>{week.pending.length}</b></span>
                 <span>日程 <b>{week.schedules.length}</b></span>

@@ -160,8 +160,8 @@ test("local midnight updates calendar, countdown and quote across New Year", asy
 
 // Exercise the production WebView state machine with controllable IPC timing.
 // Disk writes, validation, recovery and process locking are covered in Rust.
-async function setupIpc(page, initialTodos = []) {
-  await page.addInitScript((initialTodos) => {
+async function setupIpc(page, initialTodos = [], careReminders) {
+  await page.addInitScript(({ initialTodos, careReminders }) => {
     const callbacks = new Map();
     const listeners = new Map();
     const fixture = (content) => ({
@@ -172,9 +172,11 @@ async function setupIpc(page, initialTodos = []) {
       saved: fixture("原文"), calls: [], fail: false, hold: false,
       importData: null, notifications: [],
       quit: () => callbacks.get(listeners.get("prepare-quit"))({ payload: null }),
+      fullscreen: (isFullscreen) => callbacks.get(listeners.get("fullscreen-state-changed"))({payload:{isFullscreen}}),
       shortcut: (action) => callbacks.get(listeners.get("shortcut-action"))({ payload: action }),
     };
     ipc.saved.todos = initialTodos;
+    if (careReminders) ipc.saved.careReminders = careReminders;
     window.__TAURI_INTERNALS__ = {
       convertFileSrc: (path) => path,
       transformCallback(fn) {
@@ -204,7 +206,9 @@ async function setupIpc(page, initialTodos = []) {
               widgetsHidden: Boolean(args?.hidden),
             };
           case "list_history_backups":
+            return [];
           case "create_history_backup":
+            if (ipc.warning) throw new Error(ipc.warning);
             return [];
           case "apply_global_shortcuts":
             return { registered: [], conflicts: [] };
@@ -219,7 +223,7 @@ async function setupIpc(page, initialTodos = []) {
             if (ipc.fail) throw new Error("磁盘空间不足");
             ipc.saved = structuredClone(args.data);
             ipc.calls.push(ipc.saved.memos[0].content);
-            return;
+            return { warning: ipc.warning ?? null };
           case "finish_quit": ipc.calls.push(args.saved ? "quit" : "discard"); return;
           case "import_store_backup":
             return args.undo ? ipc.undo : (ipc.importData ?? fixture("恢复的便签"));
@@ -232,7 +236,7 @@ async function setupIpc(page, initialTodos = []) {
         }
       },
     };
-  }, initialTodos);
+  }, { initialTodos, careReminders });
 }
 
 test("quit waits for the active save and drains edits made during it", async (t) => {
@@ -940,4 +944,191 @@ test("explorer refreshes the current week on Monday after sleep",async t=>{
   await panel.getByText("2027-01-04 至 2027-01-10").waitFor();
   await panel.getByRole("heading",{name:"旅行出发"}).waitFor();
   assert.equal(await button("2027-01-04").getAttribute("aria-current"),"date");
+});
+
+const minute = 60000;
+async function careDesktop(t, time, settings) {
+  const page = await openDesktop(t, "{}", false, async page => {
+    await page.clock.install({time:new Date(time + "+08:00")});
+    await setupIpc(page, [], settings);
+  });
+  await page.getByLabel("上一月").waitFor();
+  return page;
+}
+
+test("care preferences merge notifications, snooze, pause, resume and honor privacy", async t => {
+  const page = await careDesktop(t, "2027-01-01T09:00:00");
+  const click = name => page.getByRole("button", {name,exact:true}).click();
+  const count = () => page.evaluate(() => window.testIpc.notifications.length);
+  await page.clock.fastForward(60*minute);
+  assert.equal(await count(), 0);
+  await click("壁纸与设置");
+  await click("关爱提醒");
+  for (const name of ["喝水提醒", "久坐提醒", "护眼提醒"]) {
+    await page.getByRole("checkbox",{name}).check();
+    await page.getByLabel(name+"间隔").selectOption("5");
+  }
+  await page.getByText(/下次提醒.*久坐提醒、喝水提醒、护眼提醒/).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("checkbox",{name:"喝水提醒"}).waitFor({state:"detached"});
+  await page.waitForFunction(() => window.testIpc.saved.careReminders?.intervals.eyes === 5);
+  await page.clock.fastForward(5*minute);
+  assert.equal(await count(), 1);
+  assert.match(await page.evaluate(() => window.testIpc.notifications[0]), /起身.*喝口水.*远处/);
+  await click("10 分钟后提醒");
+  await page.clock.fastForward(9*minute);
+  assert.equal(await count(), 1);
+  await page.clock.fastForward(minute);
+  await click("暂停 1 小时");
+  await page.clock.fastForward(59*minute);
+  assert.equal(await count(), 2);
+  await click("壁纸与设置");
+  await click("关爱提醒");
+  await click("恢复提醒");
+  await page.keyboard.press("Escape");
+  await page.getByTitle(/隐私模式/).click();
+  await page.clock.fastForward(5*minute);
+  assert.equal(await count(), 2);
+  await click("显示手账组件");
+  await page.getByLabel("上一月").waitFor();
+  await page.clock.fastForward(5*minute);
+  assert.equal(await count(), 3);
+  await click("知道了");
+  await page.clock.fastForward(3*60*minute);
+  assert.equal(await count(), 3);
+  await page.clock.fastForward(5*minute);
+  assert.equal(await count(), 4);
+  await page.evaluate(()=>window.testIpc.fullscreen(true));
+  await page.getByText("喝水提醒",{exact:true}).waitFor({state:"detached"});
+  await page.clock.fastForward(5*minute);
+  assert.equal(await count(), 4);
+  await page.evaluate(()=>window.testIpc.fullscreen(false));
+  await page.clock.fastForward(5*minute);
+  assert.equal(await count(), 5);
+});
+
+test("care overnight window follows Friday shift, stops at cutoff and skips Saturday", async t => {
+  const page = await careDesktop(t, "2027-01-01T23:54:00", {
+    intervals:{water:10,stretch:1,eyes:"5"}, start:"23:55",end:"00:15",weekdays:true,
+  });
+  await page.clock.fastForward(minute);
+  await page.clock.fastForward(10*minute);
+  await page.getByText("喝水提醒",{exact:true}).waitFor();
+  await page.clock.fastForward(10*minute);
+  await page.getByText("喝水提醒",{exact:true}).waitFor({state:"detached"});
+  await page.clock.fastForward((23*60+40)*minute);
+  await page.clock.fastForward(10*minute);
+  assert.equal(await page.evaluate(() => window.testIpc.notifications.length),1);
+});
+
+test("focus from a task survives privacy and counts one completed interval in the weekly report", async t => {
+  const {page,panel,query,button}=await openExplorer(t);
+  await query.fill("发送周计划");
+  await button("开始专注").click();
+  await page.getByText("专注中 · 发送周计划").waitFor();
+  await page.getByTitle(/隐私模式/).click();
+  await page.clock.fastForward(31*minute);
+  await page.getByRole("button",{name:"显示手账组件"}).click();
+  await page.getByText("已喝 1 杯").waitFor();
+  await page.keyboard.press("Control+k");
+  await button("周览").click();
+  await button("预览周报").click();
+  assert.match(await panel.getByLabel("周报预览").inputValue(),/专注 25 分钟/);
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).pomodoro?.completedSessions===1,key);
+  const data=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
+  assert.equal(data.todos[0].done,false);
+  assert.equal(data.pomodoro.timer.endsAt,null);
+  assert.equal(data.pomodoro.timer.phase,"break");
+});
+
+test("focus reload credits deadline day once and paused time never elapses",async t=>{
+  const data = explorerFixture();
+  data.pomodoro = {timer:{phase:"focus",remainingMs:minute,endsAt:Date.parse("2026-12-31T23:59:00+08:00")}};
+  const page = await openDesktop(t,JSON.stringify(data),false,async page=>{
+    await page.clock.install({time:new Date("2027-01-01T01:00:00+08:00")});
+  });
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).pomodoro?.completedSessions===1,key);
+  const saved = await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
+  assert.deepEqual(saved.pomodoro.dailyMinutes,{"2026-12-31":25});
+  saved.layouts={pomodoro:{x:110,y:150,w:330,h:390,visible:true,opacity:1}};
+  saved.pomodoro.timer.remainingMs=125000;
+  const other=await openDesktop(t,JSON.stringify(saved),false,async page=>{await page.clock.install();});
+  await other.getByText("02:05",{exact:true}).waitFor();
+  await other.clock.fastForward(30*minute);
+  await other.getByText("02:05",{exact:true}).waitFor();
+  await other.getByText("已喝 1 杯").waitFor();
+});
+
+test("backup warning keeps primary save and clears only after successful retry",async t=>{
+  const page=await openDesktop(t,"{}",false,setupIpc);
+  const click=name=>page.getByRole("button",{name,exact:true}).click();
+  await page.evaluate(()=>{window.testIpc.warning="外部备份失败";});
+  await page.getByLabel("便签正文").fill("本地有效");
+  await click("备份异常");
+  assert.equal(await page.evaluate(()=>window.testIpc.saved.memos[0].content),"本地有效");
+  await click("立即备份");
+  await page.getByText("备份未全部完成").waitFor();
+  await page.evaluate(()=>{window.testIpc.warning=null;});
+  await click("立即备份");
+  await page.getByText("已创建今日手动恢复点").waitFor();
+  assert.equal(await page.getByText("备份异常",{exact:true}).count(),0);
+});
+
+test("restore compares counts and retains chosen style, care preferences and no foreign timer",async t=>{
+  const page=await careDesktop(t,"2027-01-01T09:00:00",{intervals:{water:30}});
+  await page.evaluate(()=>{
+    window.testIpc.importData={...window.testIpc.saved,careReminders:{intervals:{eyes:10}},
+      pomodoro:{timer:{phase:"focus",endsAt:null,remainingMs:60000}},
+      layouts:{pomodoro:{x:50,y:80,w:310,h:370,visible:true}},
+      todos:[{id:"a",text:"新任务",category:"today",done:false,createdAt:1}]};
+  });
+  const click=name=>page.getByRole("button",{name,exact:true}).click();
+  await click("壁纸与设置");
+  await click("数据安全");
+  await click("导入 JSON 恢复");
+  const row=page.getByRole("row").filter({hasText:"待办"});
+  assert.deepEqual(await row.getByRole("cell").allTextContents(),["待办","0","1"]);
+  await page.getByLabel(/保留当前布局/).check();
+  await click("确认替换");
+  await page.waitForFunction(()=>window.testIpc.calls.includes("restored"));
+  const saved=await page.evaluate(()=>window.testIpc.saved);
+  assert.equal(saved.careReminders.intervals.water,30);
+  assert.equal(saved.pomodoro.timer,undefined);
+  assert.ok(!saved.layouts?.pomodoro.visible);
+});
+
+test("care automatically resumes after a saved pause and does not notify while disabled",async t=>{
+  const page=await careDesktop(t,"2027-01-01T09:00:00",{
+    intervals:{water:10}, pausedUntil:Date.parse("2027-01-01T09:30:00+08:00"),
+  });
+  await page.clock.fastForward(30*minute);
+  await page.clock.fastForward(9*minute);
+  assert.equal(await page.evaluate(()=>window.testIpc.notifications.length),0);
+  await page.clock.fastForward(minute);
+  await page.getByText("喝水提醒",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"壁纸与设置"}).click();
+  await page.getByRole("button",{name:"关爱提醒"}).click();
+  await page.getByRole("checkbox",{name:"喝水提醒"}).uncheck();
+  await page.clock.fastForward(10*minute);
+  assert.equal(await page.evaluate(()=>window.testIpc.notifications.length),1);
+});
+
+test("focus countdown saves transitions only and survives a running restart",async t=>{
+  const page = await careDesktop(t,"2027-01-01T09:00:00");
+  await page.evaluate(()=>window.testIpc.shortcut("toggleFocus"));
+  await page.getByText("正在温热专注中...").waitFor();
+  await page.waitForFunction(()=>window.testIpc.saved.pomodoro?.timer?.endsAt);
+  const {saved,calls}=await page.evaluate(()=>({saved:window.testIpc.saved,calls:window.testIpc.calls}));
+  await page.clock.runFor(3100);
+  assert.deepEqual(await page.evaluate(()=>window.testIpc.calls),calls);
+  const other=await openDesktop(t,JSON.stringify(saved),false,async page=>{
+    await page.clock.install({time:new Date(saved.pomodoro.timer.endsAt - minute)});
+  });
+  await other.getByText("正在温热专注中...").waitFor();
+  await other.clock.fastForward(minute);
+  await other.getByText("已喝 1 杯").waitFor();
+  await other.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).pomodoro.completedSessions===1,key);
+  const after=await other.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
+  assert.equal(after.pomodoro.timer.phase,"break");
+  assert.equal(after.pomodoro.timer.endsAt,null);
 });

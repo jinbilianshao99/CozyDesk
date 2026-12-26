@@ -1,7 +1,6 @@
-import { memo, useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import { Coffee, Pause, Play, RotateCcw } from "lucide-react";
 import { JournalCard } from "../JournalCard";
-import { sendGentleNotification } from "../../lib/desktopBridge";
 import { useDesktopStore } from "../../stores/desktopStore";
 import { useJournalStore } from "../../stores/journalStore";
 
@@ -36,22 +35,19 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
     (state) => state.wallpaper.pauseOnFullscreen,
   );
   const updatePomodoro = useJournalStore((state) => state.updatePomodoro);
-  const incrementPomodoroSessions = useJournalStore(
-    (state) => state.incrementPomodoroSessions,
-  );
-
-  const [phase, setPhase] = useState<PomodoroPhase>("focus");
-  const [isRunning, setIsRunning] = useState(false);
-  const [remainingSeconds, setRemainingSeconds] = useState(
-    pomodoro.focusMinutes * 60,
-  );
-  const [statusTip, setStatusTip] = useState<string | null>(null);
-
-  const endAtRef = useRef<number | null>(null);
-  const remainingRef = useRef(remainingSeconds);
-  remainingRef.current = remainingSeconds;
-  const isRunningRef = useRef(isRunning);
-  isRunningRef.current = isRunning;
+  const toggleTimer = useJournalStore((state) => state.toggleTimer);
+  const timer = pomodoro.timer;
+  const task = useJournalStore((s) => timer?.todoId ? s.todos.find((t) => t.id === timer.todoId)?.text : undefined);
+  const phase = timer?.phase ?? "focus";
+  const end = timer?.endsAt;
+  const isRunning = !!end;
+  const [, tick] = useState(0);
+  const remainingSeconds = end
+    ? Math.max(0, Math.ceil((end - Date.now()) / 1000))
+    : (timer?.remainingMs ?? pomodoro.focusMinutes * 60000) / 1000;
+  const statusTip = task
+    ? (isRunning ? "专注中 · " : "已暂停 · ") + task
+    : phase === "break" && !isRunning ? "点击开始，休息一会儿" : null;
 
   const totalDuration =
     (phase === "focus" ? pomodoro.focusMinutes : pomodoro.breakMinutes) * 60;
@@ -66,140 +62,34 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
   const showSteam = isRunning && !(isFullscreenPaused && pauseOnFullscreen);
 
   useEffect(() => {
-    if (!isRunning) return;
+    if (!end) return;
+    const id = window.setInterval(() => tick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [end]);
 
-    if (endAtRef.current === null) {
-      endAtRef.current = Date.now() + remainingRef.current * 1000;
-    }
-
-    let timeoutId = 0;
-
-    const completePhase = () => {
-      endAtRef.current = null;
-      setIsRunning(false);
-
-      if (phase === "focus") {
-        incrementPomodoroSessions();
-        setPhase("break");
-        setRemainingSeconds(pomodoro.breakMinutes * 60);
-        setStatusTip("专注完成啦，起来伸个懒腰吧");
-        void sendGentleNotification(
-          "CozyDesk 热可可番茄钟",
-          `一杯专注完成！休息 ${pomodoro.breakMinutes} 分钟再继续吧`,
-        ).catch(() => {});
-        recordInteraction("番茄钟：完成一轮专注");
-      } else {
-        setPhase("focus");
-        setRemainingSeconds(pomodoro.focusMinutes * 60);
-        setStatusTip("休息结束，继续暖暖地出发");
-        void sendGentleNotification(
-          "CozyDesk 热可可番茄钟",
-          "休息时间结束，准备好开始下一杯专注了吗？",
-        ).catch(() => {});
-        recordInteraction("番茄钟：结束休息");
-      }
-    };
-
-    const nextTickDelay = (leftMs: number) =>
-      Math.min(leftMs, Math.max(16, leftMs % 1000 || 1000));
-
-    const tick = () => {
-      const target = endAtRef.current;
-      if (target === null) return;
-      const leftMs = target - Date.now();
-      if (leftMs <= 0) {
-        setRemainingSeconds(0);
-        completePhase();
-        return;
-      }
-
-      const nextSeconds = Math.max(0, Math.ceil(leftMs / 1000));
-      setRemainingSeconds((prev) => (prev === nextSeconds ? prev : nextSeconds));
-      timeoutId = window.setTimeout(tick, nextTickDelay(leftMs));
-    };
-
-    const initialLeftMs = endAtRef.current - Date.now();
-    if (initialLeftMs <= 0) {
-      setRemainingSeconds(0);
-      completePhase();
-      return;
-    }
-    timeoutId = window.setTimeout(tick, nextTickDelay(initialLeftMs));
-
-    return () => window.clearTimeout(timeoutId);
-  }, [
-    isRunning,
-    phase,
-    pomodoro.focusMinutes,
-    pomodoro.breakMinutes,
-    incrementPomodoroSessions,
-    recordInteraction,
-  ]);
-
-  // React to global shortcut Ctrl+Alt+F toggling focus timer start/pause,
-  // including the first press when Pomodoro was hidden and mounts lazily.
   useEffect(() => {
-    if (!consumeFocusToggle()) return;
-    setStatusTip(null);
-    if (isRunningRef.current) {
-      if (endAtRef.current !== null) {
-        const leftMs = Math.max(0, endAtRef.current - Date.now());
-        setRemainingSeconds(Math.ceil(leftMs / 1000));
-      }
-      endAtRef.current = null;
-      setIsRunning(false);
-      recordInteraction("番茄钟：快捷键暂停计时");
-    } else {
-      endAtRef.current = Date.now() + remainingRef.current * 1000;
-      setIsRunning(true);
-      recordInteraction("番茄钟：快捷键开始计时");
-    }
-  }, [focusToggleSeq, consumeFocusToggle, recordInteraction]);
+    if (consumeFocusToggle()) toggleTimer();
+  }, [focusToggleSeq, consumeFocusToggle, toggleTimer]);
 
   const handleToggleRun = () => {
-    setStatusTip(null);
-    if (isRunning) {
-      if (endAtRef.current !== null) {
-        const leftMs = Math.max(0, endAtRef.current - Date.now());
-        setRemainingSeconds(Math.ceil(leftMs / 1000));
-      }
-      endAtRef.current = null;
-      setIsRunning(false);
-      recordInteraction("番茄钟：暂停计时");
-    } else {
-      endAtRef.current = Date.now() + remainingSeconds * 1000;
-      setIsRunning(true);
-      recordInteraction("番茄钟：开始计时");
-    }
+    toggleTimer();
+    recordInteraction(isRunning ? "番茄钟：暂停计时" : "番茄钟：开始计时");
   };
 
+  const handleSwitchPhase = (next: PomodoroPhase) => {
+    updatePomodoro({ timer: {
+      phase: next, endsAt: null,
+      remainingMs: (next === "focus" ? pomodoro.focusMinutes : pomodoro.breakMinutes) * 60000,
+    } });
+  };
   const handleReset = () => {
-    endAtRef.current = null;
-    setIsRunning(false);
-    setStatusTip(null);
-    setRemainingSeconds(
-      (phase === "focus" ? pomodoro.focusMinutes : pomodoro.breakMinutes) * 60,
-    );
+    handleSwitchPhase(phase);
     recordInteraction("番茄钟：重置计时");
   };
-
-  const handleSwitchPhase = (nextPhase: PomodoroPhase) => {
-    endAtRef.current = null;
-    setIsRunning(false);
-    setStatusTip(null);
-    setPhase(nextPhase);
-    setRemainingSeconds(
-      (nextPhase === "focus" ? pomodoro.focusMinutes : pomodoro.breakMinutes) *
-        60,
-    );
-  };
-
   const handlePreset = (focus: number, rest: number) => {
-    updatePomodoro({ focusMinutes: focus, breakMinutes: rest });
-    endAtRef.current = null;
-    setIsRunning(false);
-    setStatusTip(null);
-    setRemainingSeconds((phase === "focus" ? focus : rest) * 60);
+    updatePomodoro({ focusMinutes: focus, breakMinutes: rest,
+      timer: { phase, endsAt: null, remainingMs: (phase === "focus" ? focus : rest) * 60000 },
+    });
   };
 
   return (
@@ -216,6 +106,7 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
         <div className="flex items-center rounded-lg bg-cozy-beige border border-cozy-border p-0.5 text-[10px]">
           <button
             type="button"
+            disabled={isRunning}
             onClick={() => handleSwitchPhase("focus")}
             className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
               phase === "focus"
@@ -227,6 +118,7 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
           </button>
           <button
             type="button"
+            disabled={isRunning}
             onClick={() => handleSwitchPhase("break")}
             className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
               phase === "break"
@@ -247,6 +139,8 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
               <button
                 key={p.label}
                 type="button"
+                disabled={isRunning}
+                title={isRunning ? "暂停后可切换预设" : undefined}
                 onClick={() => handlePreset(p.focus, p.rest)}
                 className={`px-1.5 py-0.5 rounded-md text-[10px] border transition-colors ${
                   active

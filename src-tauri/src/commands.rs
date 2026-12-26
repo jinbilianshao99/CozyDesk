@@ -106,7 +106,7 @@ pub async fn load_store(app: AppHandle) -> Result<Option<Value>, DesktopError> {
 /// Writes CozyDesk journal data atomically to `%APPDATA%\CozyDesk\store.json`
 /// off the main event-loop thread, serialized by `store_io_lock`.
 #[tauri::command]
-pub async fn save_store(app: AppHandle, data: Value) -> Result<(), DesktopError> {
+pub async fn save_store(app: AppHandle, data: Value) -> Result<Option<Value>, DesktopError> {
     let state = app.state::<AppState>();
     state.clear_initial_store_cache()?;
     let io_lock = state.store_io_lock();
@@ -116,11 +116,16 @@ pub async fn save_store(app: AppHandle, data: Value) -> Result<(), DesktopError>
         let _guard = io_lock.lock().map_err(|_| DesktopError::StateLock)?;
         storage::save_store_to_path(&path, &data)?;
         let today = backup::current_date_key();
-        if let Err(err) = backup::write_daily_backup(&path, &data, &today, false) {
-            tracing::warn!(%err, "failed to write automatic daily backup");
-        }
-        tracing::debug!(path = %path.display(), "saved store.json");
-        Ok(())
+        // A failed secondary copy must never block quitting after a successful save.
+        let status = match backup::write_daily_backup(&path, &data, &today, false) {
+            Ok(None) => None,
+            Ok(Some(_)) => Some(serde_json::json!({"warning": null})),
+            Err(err) => {
+                tracing::warn!(%err, "failed to write automatic daily backup");
+                Some(serde_json::json!({"warning": err.to_string()}))
+            }
+        };
+        Ok(status)
     })
     .await
     .map_err(|err| DesktopError::Storage {

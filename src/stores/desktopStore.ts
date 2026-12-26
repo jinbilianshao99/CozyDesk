@@ -24,13 +24,14 @@ import {
 import type { TypographyTargetId } from "../lib/typographyTypes";
 import { useJournalStore } from "./journalStore";
 
-export type SettingsTabId = "wallpaper" | "typography" | "system" | "safety";
+export type SettingsTabId = "wallpaper" | "typography" | "system" | "safety" | "care";
 export type QuickCaptureTab = "todo" | "memo";
 
 interface DesktopStore extends DesktopModeState {
   isTauri: boolean;
   isSyncing: boolean;
   isFullscreenPaused: boolean;
+  careStatus: string;
   settingsOpen: boolean;
   settingsTab: SettingsTabId;
   settingsFocusModule: TypographyTargetId | "global";
@@ -87,6 +88,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   isTauri: isTauriRuntime(),
   isSyncing: false,
   isFullscreenPaused: false,
+  careStatus: "",
   settingsOpen: false,
   settingsTab: "wallpaper",
   settingsFocusModule: "global",

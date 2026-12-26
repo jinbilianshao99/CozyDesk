@@ -336,6 +336,11 @@ export const WidgetCanvas = memo(function WidgetCanvas() {
     h: typeof window !== "undefined" ? window.innerHeight : 1080,
   }));
   const [activeZId, setActiveZId] = useState<WidgetId>("calendar");
+  const focusTimer = useJournalStore((s) => s.pomodoro.timer);
+  const showTimer = useJournalStore((s) => s.layouts?.pomodoro.visible);
+  useEffect(() => {
+    if (showTimer && focusTimer) setActiveZId("pomodoro");
+  }, [showTimer, focusTimer]);
 
   useEffect(() => {
     ensureLayouts(window.innerWidth, window.innerHeight);

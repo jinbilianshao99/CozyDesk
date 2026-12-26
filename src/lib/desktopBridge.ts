@@ -284,12 +284,12 @@ export async function loadStoreData<T>(): Promise<T | null> {
   return invoke<T | null>("load_store");
 }
 
-export async function saveStoreData<T>(data: T): Promise<void> {
+export async function saveStoreData<T>(data: T): Promise<{ warning: string | null } | null> {
   if (!isTauriRuntime()) {
     window.localStorage.setItem(BROWSER_STORE_KEY, JSON.stringify(data));
-    return;
+    return null;
   }
-  await invoke<void>("save_store", { data });
+  return invoke("save_store", { data });
 }
 
 export async function fetchAutostartEnabled(): Promise<boolean> {

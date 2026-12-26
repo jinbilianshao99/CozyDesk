@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Heart,
   BookOpen,
   Check,
   Film,
@@ -17,6 +18,8 @@ import {
   Type,
   X,
 } from "lucide-react";
+import { CarePanel } from "./CarePanel";
+import { normalizeLoadedData } from "../stores/journalStore";
 import { DataSafetyPanel } from "./DataSafetyPanel";
 import { ShortcutSettingsPanel } from "./ShortcutSettingsPanel";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
@@ -218,9 +221,24 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
 
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<JournalStoreData | null>(null);
+  const [keepStyle, setKeepStyle] = useState(false);
+  const comparison = useMemo(() => {
+    if (!preview) return [];
+    const counts = (data: JournalStoreData) => [
+      data.todos.length, data.memos.length, data.plans.length, data.scheduleItems.length,
+      data.countdowns.length, Object.keys(data.calendarCheckIns).length, data.trash.length,
+    ];
+    const before = counts(exportCurrentData());
+    const after = counts(normalizeLoadedData(preview));
+    return ["待办", "便签", "计划", "日程", "倒数日", "打卡日期", "回收站"].map((name,i) =>
+      ({ name, before: before[i], after: after[i] }));
+  }, [preview, exportCurrentData]);
   const previewDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (preview) previewDialog.current?.showModal();
+    if (preview) {
+      setKeepStyle(false);
+      previewDialog.current?.showModal();
+    }
     else previewDialog.current?.close();
   }, [preview]);
   const [autostart, setAutostart] = useState(false);
@@ -434,7 +452,8 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
     if (!preview || busy) return;
     setBusy(true);
     try {
-      await applyImportedBackup(preview);
+      const { layouts, wallpaper, quote, typography } = exportCurrentData();
+      await applyImportedBackup(keepStyle ? { ...preview, layouts, wallpaper, quote, typography } : preview);
       setFeedback({ kind: "ok", text: "手账已恢复。如需撤销，请选择「恢复导入前的数据」。" });
       recordInteraction("设置：导入 JSON 恢复");
     } catch (error) {
@@ -488,12 +507,13 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* Top-level Settings Tabs */}
-        <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-cozy-beige p-1 border border-cozy-border shrink-0">
+        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 rounded-xl bg-cozy-beige p-1 border border-cozy-border shrink-0">
           {(
             [
               { id: "wallpaper", label: "壁纸与动效", icon: Palette },
               { id: "typography", label: "字体与配色", icon: Type },
               { id: "system", label: "组件与系统", icon: SlidersHorizontal },
+              { id: "care", label: "关爱提醒", icon: Heart },
               { id: "safety", label: "数据安全", icon: ShieldCheck },
             ] as ReadonlyArray<{
               id: SettingsTabId;
@@ -536,6 +556,8 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
         {settingsTab === "typography" && (
           <TypographySettingsPanel focusModule={settingsFocusModule} />
         )}
+
+        {settingsTab === "care" && <CarePanel />}
 
         {settingsTab === "safety" && (
           <DataSafetyPanel
@@ -1013,11 +1035,21 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
           {preview && (
             <>
               <h3 className="font-semibold">确认恢复手账</h3>
-              <p className="my-3">
-                待办 {preview.todos.length} 条 · 便签 {preview.memos.length} 张 · 计划 {preview.plans.length} 项
-              </p>
+              <table className="my-3 w-full text-xs text-right leading-6">
+                <thead><tr><th className="text-left">内容</th><th>当前</th><th>恢复后</th></tr></thead>
+                <tbody>{comparison.map(({name, before, after}) => (
+                  <tr key={name} className="border-t border-cozy-border">
+                    <td className="text-left">{name}</td><td>{before}</td>
+                    <td className={before > after ? "text-cozy-coral font-semibold" : ""}>{after}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+              <label className="flex items-center gap-2 text-xs my-3">
+                <input type="checkbox" checked={keepStyle} disabled={busy} onChange={(e) => setKeepStyle(e.target.checked)}/>
+                保留当前布局、壁纸、语录和字体配色
+              </label>
               <p className="text-xs leading-relaxed text-cozy-latte">
-                将替换当前手账、布局和设置。恢复前会自动保存当前手账，覆盖上一次导入恢复点。壁纸文件不会随备份迁移。
+                恢复会替换手账并重置计时，保留本机快捷键、关爱提醒和备份目录。当前手账会覆盖上一次导入恢复点。壁纸文件不会随备份迁移。
               </p>
               <div className="mt-4 flex items-center justify-end gap-3">
                 <button type="button" disabled={busy} onClick={() => setPreview(null)}>取消</button>

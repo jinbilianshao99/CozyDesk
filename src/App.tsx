@@ -14,6 +14,9 @@ import {
   takeRecoveryNotice,
   type InteractiveRect,
 } from "./lib/desktopBridge";
+import { useCareReminders } from "./lib/useCareReminders";
+import { CARE } from "./lib/care";
+import { useFocusTimer } from "./lib/useFocusTimer";
 import { useTodoReminders } from "./lib/useTodoReminders";
 import { useDesktopStore } from "./stores/desktopStore";
 import { useJournalStore } from "./stores/journalStore";
@@ -76,6 +79,8 @@ export default function App() {
   const wallpaperMode = useJournalStore((state) => state.wallpaper.mode);
   const flushSave = useJournalStore((state) => state.flushSave);
   const toggleTodo = useJournalStore((state) => state.toggleTodo);
+  const care = useCareReminders();
+  useFocusTimer();
   const { alerts: reminderAlerts, dismissAlert } = useTodoReminders();
 
   const [exploring, setExploring] = useState(false);
@@ -447,13 +452,28 @@ export default function App() {
           显示手账组件
         </button>
       )}
-      {!widgetsHidden && reminderAlerts.length > 0 && (
+      {!widgetsHidden && (care.alert.length > 0 || reminderAlerts.length > 0) && (
         <div
           role="status"
           aria-live="polite"
           data-cozy-interactive="true"
           className="fixed bottom-5 right-5 z-[75] flex flex-col gap-2 max-w-[320px]"
         >
+          {care.alert.length > 0 && (
+            <div className="rounded-2xl cozy-opaque-popover border border-cozy-mint-border shadow-journal p-3 text-xs text-cozy-cocoa">
+              {care.alert.map((type) => (
+                <div className="mb-2" key={type}>
+                  <b>{CARE[type].name}</b>
+                  <p className="mt-1">{CARE[type].tip}</p>
+                </div>
+              ))}
+              <div className="flex gap-2 items-center">
+                <button className="px-2 py-1 rounded-lg bg-cozy-mint" onClick={care.dismiss}>知道了</button>
+                <button className="px-2 py-1 rounded-lg bg-cozy-beige" onClick={care.snooze}>10 分钟后提醒</button>
+                <button onClick={() => useJournalStore.getState().updateCare({pausedUntil: Date.now() + 3600000})}>暂停 1 小时</button>
+              </div>
+            </div>
+          )}
           {reminderAlerts.map((alert) => (
             <div
               key={alert.id}

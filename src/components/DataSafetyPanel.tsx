@@ -66,6 +66,7 @@ export const DataSafetyPanel = memo(function DataSafetyPanel({
   const restoreFromTrash = useJournalStore((state) => state.restoreFromTrash);
   const deleteTrashItem = useJournalStore((state) => state.deleteTrashItem);
   const emptyTrash = useJournalStore((state) => state.emptyTrash);
+  const warning = useJournalStore((state) => state.backupWarning);
   const backupConfig = useJournalStore((state) => state.backupConfig);
   const updateBackupConfig = useJournalStore(
     (state) => state.updateBackupConfig,
@@ -97,12 +98,19 @@ export const DataSafetyPanel = memo(function DataSafetyPanel({
     setLoadingHistory(true);
     try {
       await flushSave();
+      if (useJournalStore.getState().saveStatus === "error") {
+        onFeedback({ kind: "err", text: "手账写入失败，请先重试保存" });
+        return;
+      }
       const updated = await createHistoryBackup(exportCurrentData());
+      useJournalStore.setState({backupWarning: null});
       setHistory(updated);
       onFeedback({ kind: "ok", text: "已创建今日手动恢复点" });
       recordInteraction("数据安全：创建今日恢复点");
     } catch (error) {
-      onFeedback({ kind: "err", text: `创建恢复点失败：${String(error)}` });
+      useJournalStore.setState({backupWarning: String(error)});
+      await refreshHistory();
+      onFeedback({ kind: "err", text: "备份未全部完成" });
     } finally {
       setLoadingHistory(false);
     }
@@ -131,12 +139,15 @@ export const DataSafetyPanel = memo(function DataSafetyPanel({
 
   return (
     <div className="space-y-3">
-      {/* Daily Auto History Backups */}
+      {warning && <div role="alert" className="break-all text-xs text-cozy-coral">
+        {warning} 请检查磁盘和备份目录，再点击「立即备份」重试。
+      </div>}
+      <p className="text-xs text-cozy-latte">每日首次保存时自动备份。「立即备份」会更新当天的恢复点，并同步到已选目录。</p>
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-cozy-cocoa inline-flex items-center gap-1.5">
             <History className="w-3.5 h-3.5 text-cozy-peach" />
-            每日自动历史备份（保留最近 30 天）
+            每日自动历史备份（保留最近 30 份）
           </h3>
           <div className="flex items-center gap-1.5">
             <button

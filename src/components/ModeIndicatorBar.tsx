@@ -51,6 +51,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar({ openJournal }: 
   );
   const clearError = useDesktopStore((state) => state.clearError);
 
+  const backupWarning = useJournalStore((s) => s.backupWarning);
   const saveStatus = useJournalStore((state) => state.saveStatus);
   const saveError = useJournalStore((state) => state.saveError);
   const canUndo = useJournalStore((state) => state.canUndo);
@@ -131,7 +132,10 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar({ openJournal }: 
             </span>
           )}
 
-          <span
+          {backupWarning && saveStatus !== "error" ?
+            <button type="button" className="text-cozy-coral" title="手账已保存，点此查看备份异常"
+              onClick={() => useDesktopStore.getState().openSettingsAt("safety")}>备份异常</button>
+          : <span
             title={
               saveError ??
               (isTauri
@@ -162,7 +166,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar({ openJournal }: 
                 已保存
               </>
             )}
-          </span>
+          </span>}
         </div>
 
         {/* Action buttons */}

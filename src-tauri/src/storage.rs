@@ -70,6 +70,12 @@ fn read_journal(path: &Path, notice: &RecoveryNotice) -> Result<Option<Value>, D
     };
 
     let reason = match serde_json::from_str::<Value>(&raw) {
+        Ok(value) if value.get("version").is_some_and(|v| v.as_u64() != Some(1)) => {
+            return Err(DesktopError::Storage {
+                operation: "version",
+                detail: "无法读取此版本的手账，请检查应用版本。原文件已保留。".into(),
+            });
+        }
         Ok(value) if value.is_object() => return Ok(Some(value)),
         Ok(_) => "JSON root is not an object".to_owned(),
         Err(err) => err.to_string(),
@@ -683,6 +689,21 @@ mod tests {
         let path = dir.join("store.json");
         assert_eq!(load_store_from_path(&path).unwrap(), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newer_journal_is_never_replaced_by_an_old_snapshot() {
+        let dir = unique_temp_dir("future");
+        let path = dir.join("store.json");
+        let data = json!({"version": 2});
+        save_store_to_path(&path, &data).unwrap();
+        save_store_to_path(&dir.join(backup::LAST_GOOD), &json!({"version":1})).unwrap();
+        assert!(load_store_from_path(&path).is_err());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
+            data
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

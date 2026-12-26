@@ -5,6 +5,7 @@ import {
   parseDateKey,
   isValidTimeHHMM,
 } from "../lib/smartTodoUtils";
+import { normalizeCare, type CareSettings } from "../lib/care";
 import { formatLocalDateKey } from "../lib/smartTodoParser";
 import {
   DEFAULT_TYPOGRAPHY_SETTINGS,
@@ -174,6 +175,13 @@ export interface PomodoroSettings {
   focusMinutes: number;
   breakMinutes: number;
   completedSessions: number;
+  dailyMinutes: Record<string, number>;
+  timer?: {
+    phase: "focus" | "break";
+    endsAt: number | null;
+    remainingMs: number;
+    todoId?: string;
+  };
 }
 
 export interface CountdownItem {
@@ -241,6 +249,7 @@ export interface JournalStoreData {
   typography: TypographySettings;
   onboardingCompleted: boolean;
   trash: TrashItem[];
+  careReminders: CareSettings;
   backupConfig: BackupConfig;
   shortcuts: ShortcutSettings;
   todoSettings: TodoSettings;
@@ -554,11 +563,13 @@ export function createDefaultData(): JournalStoreData {
       focusMinutes: 25,
       breakMinutes: 5,
       completedSessions: 0,
+      dailyMinutes: {},
     },
     countdowns: createDefaultCountdowns(),
     typography: createDefaultTypographySettings(),
     onboardingCompleted: false,
     trash: [],
+    careReminders: normalizeCare(),
     backupConfig: { customDir: null },
     shortcuts: {
       enabled: DEFAULT_SHORTCUT_SETTINGS.enabled,
@@ -624,19 +635,29 @@ function normalizeQuote(raw: unknown): QuoteSettings {
 }
 
 function normalizePomodoro(raw: unknown): PomodoroSettings {
-  if (!raw || typeof raw !== "object") {
-    return { focusMinutes: 25, breakMinutes: 5, completedSessions: 0 };
-  }
-  const obj = raw as Record<string, unknown>;
-  return {
+  const obj = (raw ?? {}) as Partial<PomodoroSettings>;
+  const daily = obj.dailyMinutes;
+  const settings: PomodoroSettings = {
     focusMinutes: clampMinutes(Number(obj.focusMinutes), 25),
     breakMinutes: clampMinutes(Number(obj.breakMinutes), 5),
-    completedSessions:
-      typeof obj.completedSessions === "number" &&
-      Number.isFinite(obj.completedSessions)
-        ? Math.max(0, Math.floor(obj.completedSessions))
-        : 0,
+    completedSessions: typeof obj.completedSessions === "number" && Number.isSafeInteger(obj.completedSessions)
+      ? Math.max(0, obj.completedSessions) : 0,
+    dailyMinutes: daily && typeof daily === "object"
+      ? Object.fromEntries(Object.entries(daily)
+          .filter(([date, minutes]) => isDateKey(date) && Number.isSafeInteger(minutes) && minutes > 0)
+          .sort(([a], [b]) => a.localeCompare(b)).slice(-365))
+      : {},
   };
+  const timer = obj.timer;
+  if (timer && (timer.phase === "break" || timer.phase === "focus")) {
+    const max = (timer.phase === "focus" ? settings.focusMinutes : settings.breakMinutes) * 60000;
+    const { endsAt, remainingMs, phase, todoId } = timer;
+    if (Number.isFinite(remainingMs) && remainingMs > 0 && remainingMs <= max &&
+        (endsAt === null || (Number.isSafeInteger(endsAt) && endsAt > 0 && endsAt <= Date.now() + max))) {
+      settings.timer = { phase, endsAt, remainingMs, todoId: typeof todoId === "string" ? todoId : undefined };
+    }
+  }
+  return settings;
 }
 
 function normalizeCountdowns(raw: unknown): CountdownItem[] {
@@ -979,6 +1000,7 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
         ? obj.onboardingCompleted
         : true,
     trash: normalizeTrash(obj.trash),
+    careReminders: normalizeCare(obj.careReminders),
     backupConfig: normalizeBackupConfig(obj.backupConfig),
     shortcuts: normalizeShortcuts(obj.shortcuts),
     todoSettings: normalizeTodoSettings(obj.todoSettings),
@@ -1029,6 +1051,8 @@ let activeRestore: Promise<void> | null = null;
 interface JournalStore extends JournalStoreData {
   hydrated: boolean;
   saveStatus: SaveStatus;
+  backupWarning: string | null;
+  updateCare: (patch: Partial<CareSettings>) => void;
   lastSavedAt: number | null;
   saveError: string | null;
   canUndo: boolean;
@@ -1120,7 +1144,8 @@ interface JournalStore extends JournalStoreData {
   updateQuote: (patch: Partial<QuoteSettings>) => void;
 
   updatePomodoro: (patch: Partial<PomodoroSettings>) => void;
-  incrementPomodoroSessions: () => void;
+  toggleTimer: () => void;
+  finishTimer: () => "focus" | "break" | undefined;
 
   addCountdown: (title: string, targetDate: string, color: PlanDotColor) => void;
   deleteCountdown: (id: string) => void;
@@ -1162,6 +1187,7 @@ function pickData(state: JournalStore): JournalStoreData {
     typography: state.typography,
     onboardingCompleted: state.onboardingCompleted,
     trash: state.trash,
+    careReminders: state.careReminders,
     backupConfig: state.backupConfig,
     shortcuts: state.shortcuts,
     todoSettings: state.todoSettings,
@@ -1190,8 +1216,9 @@ export const useJournalStore = create<JournalStore>((set, get) => {
             set({ saveStatus: "saving", saveError: null });
           }
           try {
-            await saveStoreData(pickData(get()));
+            const backup = await saveStoreData(pickData(get()));
             set({
+              ...(backup && { backupWarning: backup.warning }),
               saveStatus: hasPendingWrite ? "saving" : "saved",
               lastSavedAt: Date.now(),
               saveError: null,
@@ -1279,6 +1306,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     ...initialDefaults,
     hydrated: false,
     saveStatus: "idle",
+    backupWarning: null,
     lastSavedAt: null,
     saveError: null,
     canUndo: false,
@@ -1337,6 +1365,8 @@ export const useJournalStore = create<JournalStore>((set, get) => {
         // The backup cannot choose local write destinations or OS hotkeys.
         normalized.backupConfig = get().backupConfig;
         normalized.shortcuts = get().shortcuts;
+        normalized.careReminders = get().careReminders;
+        delete normalized.pomodoro.timer;
         await restoreStoreBackup(normalized);
         resetHistory();
         set({
@@ -1455,6 +1485,11 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       if (get().trash.length === 0) return;
       pushUndo("清空回收站");
       set({ trash: [] });
+      scheduleSave();
+    },
+
+    updateCare: (patch) => {
+      set({ careReminders: normalizeCare({ ...get().careReminders, ...patch }) });
       scheduleSave();
     },
 
@@ -2190,45 +2225,45 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     updatePomodoro: (patch) => {
-      let changed = false;
-      set((state) => {
-        const next: PomodoroSettings = {
-          focusMinutes:
-            patch.focusMinutes !== undefined
-              ? clampMinutes(patch.focusMinutes, state.pomodoro.focusMinutes)
-              : state.pomodoro.focusMinutes,
-          breakMinutes:
-            patch.breakMinutes !== undefined
-              ? clampMinutes(patch.breakMinutes, state.pomodoro.breakMinutes)
-              : state.pomodoro.breakMinutes,
-          completedSessions:
-            patch.completedSessions !== undefined
-              ? Math.max(0, Math.floor(patch.completedSessions))
-              : state.pomodoro.completedSessions,
-        };
-        if (
-          next.focusMinutes === state.pomodoro.focusMinutes &&
-          next.breakMinutes === state.pomodoro.breakMinutes &&
-          next.completedSessions === state.pomodoro.completedSessions
-        ) {
-          return state;
-        }
-        changed = true;
-        return { pomodoro: next };
-      });
-      if (changed) {
-        scheduleSave();
-      }
+      set({ pomodoro: { ...get().pomodoro, ...patch } });
+      scheduleSave();
     },
 
-    incrementPomodoroSessions: () => {
-      set((state) => ({
-        pomodoro: {
-          ...state.pomodoro,
-          completedSessions: state.pomodoro.completedSessions + 1,
+    toggleTimer: () => {
+      const { pomodoro, updatePomodoro } = get();
+      const timer = pomodoro.timer ?? {
+        phase: "focus", endsAt: null, remainingMs: pomodoro.focusMinutes * 60000,
+      };
+      const now = Date.now();
+      if (timer.endsAt !== null && timer.endsAt <= now) return;
+      updatePomodoro({ timer: timer.endsAt === null
+        ? { ...timer, endsAt: now + timer.remainingMs }
+        : { ...timer, endsAt: null, remainingMs: Math.min(timer.remainingMs, timer.endsAt - now) },
+      });
+    },
+
+    finishTimer: () => {
+      const { pomodoro, updatePomodoro } = get();
+      const timer = pomodoro.timer;
+      if (!timer?.endsAt || timer.endsAt > Date.now()) return;
+      const focus = timer.phase === "focus";
+      const patch: Partial<PomodoroSettings> = {
+        timer: {
+          phase: focus ? "break" : "focus",
+          endsAt: null,
+          remainingMs: (focus ? pomodoro.breakMinutes : pomodoro.focusMinutes) * 60000,
         },
-      }));
-      scheduleSave();
+      };
+      if (focus) {
+        const date = formatLocalDateKey(new Date(timer.endsAt));
+        const daily = { ...pomodoro.dailyMinutes };
+        daily[date] = (daily[date] ?? 0) + pomodoro.focusMinutes;
+        if (Object.keys(daily).length > 365) delete daily[Object.keys(daily).sort()[0]];
+        patch.dailyMinutes = daily;
+        patch.completedSessions = pomodoro.completedSessions + 1;
+      }
+      updatePomodoro(patch);
+      return timer.phase;
     },
 
     addCountdown: (title, targetDate, color) => {

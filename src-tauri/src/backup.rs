@@ -299,7 +299,14 @@ pub fn read(path: &Path) -> Result<Value, DesktopError> {
 fn preserve_local_settings(previous: &Value, incoming: &Value) -> Value {
     let mut sanitized = incoming.clone();
     if let Some(target_obj) = sanitized.as_object_mut() {
-        for key in ["backupConfig", "shortcuts"] {
+        // Restoring history must not replay an expired timer from another session.
+        if let Some(settings) = target_obj
+            .get_mut("pomodoro")
+            .and_then(Value::as_object_mut)
+        {
+            settings.remove("timer");
+        }
+        for key in ["backupConfig", "shortcuts", "careReminders"] {
             match previous.get(key) {
                 Some(local_value) => {
                     target_obj.insert(key.to_owned(), local_value.clone());
@@ -396,14 +403,16 @@ pub fn write_daily_backup(
         .filter(|s| !s.trim().is_empty())
     {
         let mirror_dir = Path::new(custom_dir.trim());
+        let mirror_error = |detail: String| DesktopError::Storage {
+            operation: "mirror",
+            detail: format!("本地恢复点已保存，外部备份失败。{detail}"),
+        };
         if !mirror_dir.is_absolute() {
-            tracing::warn!(dir = %mirror_dir.display(), "ignoring non-absolute backup mirror directory");
-        } else {
-            let mirror_target = mirror_dir.join(format!("CozyDesk-backup-{date_key}.json"));
-            if let Err(err) = storage::save_store_to_path(&mirror_target, data) {
-                tracing::warn!(%err, dir = %mirror_dir.display(), "failed to mirror daily backup");
-            }
+            return Err(mirror_error("请重新选择备份文件夹".into()));
         }
+        let mirror_target = mirror_dir.join(format!("CozyDesk-backup-{date_key}.json"));
+        storage::save_store_to_path(&mirror_target, data)
+            .map_err(|err| mirror_error(err.to_string()))?;
     }
 
     Ok(Some(target))
@@ -695,6 +704,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn failed_mirror_preserves_local_data_and_can_be_retried() {
+        let dir = unique_dir("mirror_retry");
+        let store = dir.join("store.json");
+        let mirror = dir.join("external");
+        let mut data = journal("本地");
+        data["backupConfig"] = json!({"customDir": mirror});
+        storage::save_store_to_path(&store, &data).unwrap();
+        fs::write(&mirror, "occupied").unwrap();
+        let date = "2026-12-26";
+        let err = write_daily_backup(&store, &data, date, false).unwrap_err();
+        assert!(matches!(
+            err,
+            DesktopError::Storage {
+                operation: "mirror",
+                ..
+            }
+        ));
+        assert_eq!(read(&store).unwrap(), data);
+        assert_eq!(
+            read(&history_dir(&store).join("store-2026-12-26.json")).unwrap(),
+            data
+        );
+        fs::remove_file(&mirror).unwrap();
+        write_daily_backup(&store, &data, date, true).unwrap();
+        assert_eq!(
+            read(&mirror.join("CozyDesk-backup-2026-12-26.json")).unwrap(),
+            data
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn daily_backup_mirrors_to_custom_dir() {
         let dir = unique_dir("mirror");
         let mirror = dir.join("onedrive");
@@ -718,6 +759,7 @@ pub(crate) mod tests {
 
         let mut current = journal("今日最新内容");
         current["backupConfig"] = json!({"customDir": local_mirror.to_string_lossy()});
+        current["careReminders"] = json!({"intervals":{"water": 0}});
         current["shortcuts"] = json!({"enabled": false, "bindings": {}});
         storage::save_store_to_path(&store_path, &current).unwrap();
 
@@ -726,12 +768,16 @@ pub(crate) mod tests {
         imported["shortcuts"] =
             json!({"enabled": true, "bindings": {"quickCapture": "Ctrl+Alt+K"}});
 
+        imported["careReminders"] = json!({"intervals":{"water": 30}});
+        imported["pomodoro"] = json!({"timer": {"endsAt": 1}, "completedSessions": 9});
         // Case 1: today has no history snapshot yet -> restore captures `current` as today's snapshot
         // and keeps local backupConfig/shortcuts instead of inheriting foreign ones.
         restore_for_date(&store_path, &imported, "2026-12-26").unwrap();
 
         let active = read(&store_path).unwrap();
         assert_eq!(active["memos"][0]["content"], "一周前旧备份");
+        assert_eq!(active["careReminders"], current["careReminders"]);
+        assert_eq!(active["pomodoro"], json!({"completedSessions":9}));
         assert_eq!(active["backupConfig"], current["backupConfig"]);
         assert_eq!(active["shortcuts"], current["shortcuts"]);
         assert!(!foreign_mirror.exists());
