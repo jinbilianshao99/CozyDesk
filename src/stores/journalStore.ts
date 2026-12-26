@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { loadStoreData, restoreStoreBackup, saveStoreData } from "../lib/desktopBridge";
 import {
+  computeNextRepeatDate,
+  isValidTimeHHMM,
+} from "../lib/smartTodoUtils";
+import { formatLocalDateKey } from "../lib/smartTodoParser";
+import {
   DEFAULT_TYPOGRAPHY_SETTINGS,
   TYPOGRAPHY_PRESETS,
   createDefaultTypographySettings,
@@ -61,6 +66,14 @@ export interface PlanItem {
 }
 
 export type TodoTab = "today" | "longterm";
+export type TodoPriority = "urgent" | "important" | "normal";
+export type TodoRepeatRule = "none" | "daily" | "weekdays" | "weekly" | "monthly";
+
+export interface TodoSubtask {
+  id: string;
+  text: string;
+  done: boolean;
+}
 
 export interface TodoItem {
   id: string;
@@ -68,6 +81,55 @@ export interface TodoItem {
   done: boolean;
   category: TodoTab;
   createdAt: number;
+  priority?: TodoPriority;
+  dueDate?: string | null;
+  dueTime?: string | null;
+  remindAt?: string | null;
+  reminderEnabled?: boolean;
+  lastRemindedKey?: string | null;
+  repeat?: TodoRepeatRule;
+  repeatWeekday?: number | null;
+  tag?: string | null;
+  subtasks?: TodoSubtask[];
+  completedAt?: number | null;
+  sortOrder?: number;
+}
+
+export type TodoInputExtras = Partial<
+  Pick<
+    TodoItem,
+    | "priority"
+    | "dueDate"
+    | "dueTime"
+    | "remindAt"
+    | "reminderEnabled"
+    | "repeat"
+    | "repeatWeekday"
+    | "tag"
+    | "subtasks"
+  >
+>;
+
+export interface TodoSettings {
+  customTags: string[];
+  autoPostpone: boolean;
+}
+
+export const DEFAULT_TODO_TAGS: ReadonlyArray<string> = [
+  "工作",
+  "学习",
+  "生活",
+  "购物",
+];
+
+export interface ScheduleItem {
+  id: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime?: string | null;
+  title: string;
+  color: PlanDotColor;
+  done?: boolean;
 }
 
 export type MemoPaperTheme = "cream" | "sakura" | "mint";
@@ -86,7 +148,8 @@ export type WidgetId =
   | "progress"
   | "memo"
   | "pomodoro"
-  | "countdown";
+  | "countdown"
+  | "schedule";
 
 export interface WidgetLayout {
   x: number;
@@ -116,14 +179,14 @@ export interface CountdownItem {
   color: PlanDotColor;
 }
 
-export type TrashKind = "todo" | "memo" | "plan" | "countdown";
+export type TrashKind = "todo" | "memo" | "plan" | "countdown" | "schedule";
 
 export interface TrashItem {
   id: string;
   kind: TrashKind;
   title: string;
   deletedAt: number;
-  payload: TodoItem | MemoNote | PlanItem | CountdownItem;
+  payload: TodoItem | MemoNote | PlanItem | CountdownItem | ScheduleItem;
 }
 
 export interface BackupConfig {
@@ -176,6 +239,8 @@ export interface JournalStoreData {
   trash: TrashItem[];
   backupConfig: BackupConfig;
   shortcuts: ShortcutSettings;
+  todoSettings: TodoSettings;
+  scheduleItems: ScheduleItem[];
 }
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";
@@ -188,6 +253,7 @@ export const ALL_WIDGET_IDS: ReadonlyArray<WidgetId> = [
   "memo",
   "pomodoro",
   "countdown",
+  "schedule",
 ];
 
 export const CORE_WIDGET_IDS: ReadonlyArray<WidgetId> = [
@@ -200,6 +266,7 @@ export const CORE_WIDGET_IDS: ReadonlyArray<WidgetId> = [
 export const OPTIONAL_WIDGET_IDS: ReadonlyArray<WidgetId> = [
   "pomodoro",
   "countdown",
+  "schedule",
 ];
 
 export const WIDGET_MIN_SIZE: Record<WidgetId, { w: number; h: number }> = {
@@ -209,6 +276,7 @@ export const WIDGET_MIN_SIZE: Record<WidgetId, { w: number; h: number }> = {
   memo: { w: 304, h: 224 },
   pomodoro: { w: 240, h: 272 },
   countdown: { w: 240, h: 240 },
+  schedule: { w: 256, h: 272 },
 };
 
 export const WIDGET_LABELS: Record<WidgetId, string> = {
@@ -218,6 +286,7 @@ export const WIDGET_LABELS: Record<WidgetId, string> = {
   memo: "便利贴备忘",
   pomodoro: "热可可番茄钟",
   countdown: "重要倒数日",
+  schedule: "今日日程",
 };
 
 const SAVE_DEBOUNCE_MS = 500;
@@ -367,6 +436,14 @@ export function computeDefaultLayouts(
       opacity: 1,
       visible: false,
     },
+    schedule: {
+      x: snapToGrid(Math.min(208, Math.max(16, startX - 288))),
+      y: 160,
+      w: 272,
+      h: 352,
+      opacity: 1,
+      visible: false,
+    },
   };
 }
 
@@ -474,6 +551,11 @@ export function createDefaultData(): JournalStoreData {
       enabled: DEFAULT_SHORTCUT_SETTINGS.enabled,
       bindings: { ...DEFAULT_SHORTCUT_SETTINGS.bindings },
     },
+    todoSettings: {
+      customTags: [...DEFAULT_TODO_TAGS],
+      autoPostpone: false,
+    },
+    scheduleItems: [],
   };
 }
 
@@ -573,7 +655,7 @@ function pruneExpiredTrash(items: TrashItem[], now = Date.now()): TrashItem[] {
 
 function normalizeTrash(raw: unknown): TrashItem[] {
   if (!Array.isArray(raw)) return [];
-  const validKinds = new Set(["todo", "memo", "plan", "countdown"]);
+  const validKinds = new Set(["todo", "memo", "plan", "countdown", "schedule"]);
   const now = Date.now();
   const list: TrashItem[] = [];
   for (const item of raw) {
@@ -596,10 +678,154 @@ function normalizeTrash(raw: unknown): TrashItem[] {
       kind: obj.kind as TrashKind,
       title: obj.title,
       deletedAt: obj.deletedAt,
-      payload: obj.payload as TodoItem | MemoNote | PlanItem | CountdownItem,
+      payload: obj.payload as
+        | TodoItem
+        | MemoNote
+        | PlanItem
+        | CountdownItem
+        | ScheduleItem,
     });
   }
   return pruneExpiredTrash(list, now);
+}
+
+const VALID_PRIORITIES: ReadonlySet<string> = new Set([
+  "urgent",
+  "important",
+  "normal",
+]);
+const VALID_REPEATS: ReadonlySet<string> = new Set([
+  "none",
+  "daily",
+  "weekdays",
+  "weekly",
+  "monthly",
+]);
+
+function normalizeTodoItem(item: Record<string, unknown>): TodoItem {
+  const base: TodoItem = {
+    id: typeof item.id === "string" && item.id ? item.id : makeId("todo"),
+    text:
+      typeof item.text === "string" && item.text.trim()
+        ? item.text.trim()
+        : "待办事项",
+    done: Boolean(item.done),
+    category: item.category === "longterm" ? "longterm" : "today",
+    createdAt: typeof item.createdAt === "number" ? item.createdAt : Date.now(),
+  };
+
+  if (typeof item.priority === "string" && VALID_PRIORITIES.has(item.priority)) {
+    base.priority = item.priority as TodoPriority;
+  }
+  if (typeof item.dueDate === "string" && isDateKey(item.dueDate)) {
+    base.dueDate = item.dueDate;
+  }
+  if (typeof item.dueTime === "string" && isValidTimeHHMM(item.dueTime)) {
+    base.dueTime = item.dueTime;
+  }
+  if (typeof item.remindAt === "string" && isValidTimeHHMM(item.remindAt)) {
+    base.remindAt = item.remindAt;
+  }
+  if (typeof item.reminderEnabled === "boolean") {
+    base.reminderEnabled = item.reminderEnabled;
+  }
+  if (typeof item.lastRemindedKey === "string" && item.lastRemindedKey.trim()) {
+    base.lastRemindedKey = item.lastRemindedKey;
+  }
+  if (typeof item.repeat === "string" && VALID_REPEATS.has(item.repeat)) {
+    base.repeat = item.repeat as TodoRepeatRule;
+  }
+  if (
+    typeof item.repeatWeekday === "number" &&
+    Number.isInteger(item.repeatWeekday) &&
+    item.repeatWeekday >= 0 &&
+    item.repeatWeekday <= 6
+  ) {
+    base.repeatWeekday = item.repeatWeekday;
+  }
+  if (typeof item.tag === "string" && item.tag.trim()) {
+    base.tag = item.tag.trim().slice(0, 12);
+  }
+  if (Array.isArray(item.subtasks)) {
+    const subtasks: TodoSubtask[] = item.subtasks
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+      .map((s) => ({
+        id: typeof s.id === "string" && s.id ? s.id : makeId("sub"),
+        text: typeof s.text === "string" && s.text.trim() ? s.text.trim() : "子任务",
+        done: Boolean(s.done),
+      }));
+    if (subtasks.length > 0) base.subtasks = subtasks;
+  }
+  if (typeof item.completedAt === "number" && Number.isFinite(item.completedAt)) {
+    base.completedAt = item.completedAt;
+  }
+  if (typeof item.sortOrder === "number" && Number.isFinite(item.sortOrder)) {
+    base.sortOrder = item.sortOrder;
+  }
+
+  return base;
+}
+
+function normalizeTodoSettings(raw: unknown): TodoSettings {
+  if (!raw || typeof raw !== "object") {
+    return { customTags: [...DEFAULT_TODO_TAGS], autoPostpone: false };
+  }
+  const obj = raw as Record<string, unknown>;
+  const tags: string[] = [];
+  if (Array.isArray(obj.customTags)) {
+    const seen = new Set<string>();
+    for (const entry of obj.customTags) {
+      if (typeof entry !== "string") continue;
+      const trimmed = entry.trim().slice(0, 12);
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        tags.push(trimmed);
+      }
+      if (tags.length >= 16) break;
+    }
+  }
+  return {
+    customTags: tags.length > 0 ? tags : [...DEFAULT_TODO_TAGS],
+    autoPostpone:
+      typeof obj.autoPostpone === "boolean" ? obj.autoPostpone : false,
+  };
+}
+
+function normalizeScheduleItems(raw: unknown): ScheduleItem[] {
+  if (!Array.isArray(raw)) return [];
+  const list: ScheduleItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      !isDateKey(obj.date) ||
+      typeof obj.startTime !== "string" ||
+      !isValidTimeHHMM(obj.startTime)
+    ) {
+      continue;
+    }
+    const title =
+      typeof obj.title === "string" && obj.title.trim()
+        ? obj.title.trim().slice(0, 60)
+        : "";
+    if (!title) continue;
+    list.push({
+      id: typeof obj.id === "string" && obj.id ? obj.id : makeId("sch"),
+      date: obj.date,
+      startTime: obj.startTime,
+      endTime:
+        typeof obj.endTime === "string" && isValidTimeHHMM(obj.endTime)
+          ? obj.endTime
+          : null,
+      title,
+      color:
+        typeof obj.color === "string" && VALID_PLAN_COLORS.has(obj.color)
+          ? (obj.color as PlanDotColor)
+          : "pink",
+      done: Boolean(obj.done),
+    });
+  }
+  return list;
 }
 
 function normalizeBackupConfig(raw: unknown): BackupConfig {
@@ -689,17 +915,7 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
         .filter((item): item is Record<string, unknown> =>
           Boolean(item && typeof item === "object"),
         )
-        .map((item) => ({
-          id: typeof item.id === "string" && item.id ? item.id : makeId("todo"),
-          text:
-            typeof item.text === "string" && item.text.trim()
-              ? item.text.trim()
-              : "待办事项",
-          done: Boolean(item.done),
-          category: item.category === "longterm" ? "longterm" : "today",
-          createdAt:
-            typeof item.createdAt === "number" ? item.createdAt : Date.now(),
-        }))
+        .map(normalizeTodoItem)
     : defaults.todos;
 
   const loadedMemos: MemoNote[] = Array.isArray(obj.memos)
@@ -747,6 +963,8 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
     trash: normalizeTrash(obj.trash),
     backupConfig: normalizeBackupConfig(obj.backupConfig),
     shortcuts: normalizeShortcuts(obj.shortcuts),
+    todoSettings: normalizeTodoSettings(obj.todoSettings),
+    scheduleItems: normalizeScheduleItems(obj.scheduleItems),
   };
 }
 
@@ -759,6 +977,7 @@ interface HistorySnapshot {
   activeMemoId: string;
   layouts: Record<WidgetId, WidgetLayout> | null;
   countdowns: CountdownItem[];
+  scheduleItems: ScheduleItem[];
   trash: TrashItem[];
 }
 
@@ -772,6 +991,7 @@ function captureSnapshot(state: JournalStore, label: string): HistorySnapshot {
     activeMemoId: state.activeMemoId,
     layouts: state.layouts,
     countdowns: state.countdowns,
+    scheduleItems: state.scheduleItems,
     trash: state.trash,
   };
 }
@@ -828,9 +1048,42 @@ interface JournalStore extends JournalStoreData {
   setPlanStars: (id: string, stars: number) => void;
   deletePlan: (id: string) => void;
 
-  addTodo: (text: string, category: TodoTab) => void;
+  addTodo: (text: string, category: TodoTab, extras?: TodoInputExtras) => void;
+  updateTodo: (
+    id: string,
+    patch: Partial<
+      Pick<
+        TodoItem,
+        | "text"
+        | "category"
+        | "priority"
+        | "dueDate"
+        | "dueTime"
+        | "remindAt"
+        | "reminderEnabled"
+        | "repeat"
+        | "repeatWeekday"
+        | "tag"
+      >
+    >,
+  ) => void;
   toggleTodo: (id: string) => void;
   deleteTodo: (id: string) => void;
+  addSubtask: (todoId: string, text: string) => void;
+  toggleSubtask: (todoId: string, subtaskId: string) => void;
+  deleteSubtask: (todoId: string, subtaskId: string) => void;
+  reorderTodos: (dragId: string, targetId: string, orderedIds: string[]) => void;
+  postponeOverdueTodos: (todayKey: string, silent?: boolean) => number;
+  markTodoReminded: (id: string, reminderKey: string) => void;
+  updateTodoSettings: (patch: Partial<TodoSettings>) => void;
+  addCustomTag: (tag: string) => void;
+  removeCustomTag: (tag: string) => void;
+
+  addScheduleItem: (
+    item: Omit<ScheduleItem, "id" | "done">,
+  ) => void;
+  toggleScheduleItem: (id: string) => void;
+  deleteScheduleItem: (id: string) => void;
 
   addMemo: (theme?: MemoPaperTheme) => string;
   updateMemo: (
@@ -892,6 +1145,8 @@ function pickData(state: JournalStore): JournalStoreData {
     trash: state.trash,
     backupConfig: state.backupConfig,
     shortcuts: state.shortcuts,
+    todoSettings: state.todoSettings,
+    scheduleItems: state.scheduleItems,
   };
 }
 
@@ -1096,6 +1351,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
         activeMemoId: prev.activeMemoId,
         layouts: prev.layouts,
         countdowns: prev.countdowns,
+        scheduleItems: prev.scheduleItems,
         trash: prev.trash,
         canUndo: undoStack.length > 0,
         canRedo: redoStack.length > 0,
@@ -1118,6 +1374,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
         activeMemoId: next.activeMemoId,
         layouts: next.layouts,
         countdowns: next.countdowns,
+        scheduleItems: next.scheduleItems,
         trash: next.trash,
         canUndo: undoStack.length > 0,
         canRedo: redoStack.length > 0,
@@ -1158,11 +1415,18 @@ export const useJournalStore = create<JournalStore>((set, get) => {
           }
           return { plans: [...state.plans, payload], trash };
         }
-        const payload = entry.payload as CountdownItem;
-        if (state.countdowns.some((c) => c.id === payload.id)) {
+        if (entry.kind === "countdown") {
+          const payload = entry.payload as CountdownItem;
+          if (state.countdowns.some((c) => c.id === payload.id)) {
+            return { trash };
+          }
+          return { countdowns: [...state.countdowns, payload], trash };
+        }
+        const payload = entry.payload as ScheduleItem;
+        if (state.scheduleItems.some((s) => s.id === payload.id)) {
           return { trash };
         }
-        return { countdowns: [...state.countdowns, payload], trash };
+        return { scheduleItems: [...state.scheduleItems, payload], trash };
       });
       scheduleSave();
       return true;
@@ -1328,30 +1592,165 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       scheduleSave();
     },
 
-    addTodo: (text, category) => {
+    addTodo: (text, category, extras) => {
       const trimmed = text.trim();
       if (!trimmed) return;
       pushUndo(`添加待办「${trimmed}」`);
+      const now = Date.now();
       const item: TodoItem = {
         id: makeId("todo"),
         text: trimmed,
         done: false,
         category,
-        createdAt: Date.now(),
+        createdAt: now,
       };
-      set((state) => ({ todos: [item, ...state.todos] }));
+      if (extras?.priority && extras.priority !== "normal") {
+        item.priority = extras.priority;
+      }
+      if (extras?.dueDate && isDateKey(extras.dueDate)) {
+        item.dueDate = extras.dueDate;
+      }
+      if (extras?.dueTime && isValidTimeHHMM(extras.dueTime)) {
+        item.dueTime = extras.dueTime;
+      }
+      if (extras?.remindAt && isValidTimeHHMM(extras.remindAt)) {
+        item.remindAt = extras.remindAt;
+      }
+      if (extras?.reminderEnabled) {
+        item.reminderEnabled = true;
+      }
+      if (extras?.repeat && extras.repeat !== "none") {
+        item.repeat = extras.repeat;
+        if (typeof extras.repeatWeekday === "number") {
+          item.repeatWeekday = extras.repeatWeekday;
+        }
+      }
+      const cleanTag = extras?.tag?.trim().slice(0, 12) || null;
+      if (cleanTag) {
+        item.tag = cleanTag;
+      }
+      if (extras?.subtasks && extras.subtasks.length > 0) {
+        item.subtasks = extras.subtasks;
+      }
+
+      set((state) => {
+        const nextTags =
+          cleanTag &&
+          !state.todoSettings.customTags.includes(cleanTag) &&
+          state.todoSettings.customTags.length < 16
+            ? [...state.todoSettings.customTags, cleanTag]
+            : state.todoSettings.customTags;
+        return {
+          todos: [item, ...state.todos],
+          ...(nextTags !== state.todoSettings.customTags
+            ? {
+                todoSettings: {
+                  ...state.todoSettings,
+                  customTags: nextTags,
+                },
+              }
+            : {}),
+        };
+      });
+      scheduleSave();
+    },
+
+    updateTodo: (id, patch) => {
+      const target = get().todos.find((item) => item.id === id);
+      if (!target) return;
+      pushUndo(`编辑待办「${target.text}」`);
+      const cleanTag =
+        patch.tag !== undefined ? patch.tag?.trim().slice(0, 12) || null : undefined;
+      set((state) => {
+        const todos = state.todos.map((item) => {
+          if (item.id !== id) return item;
+          const next: TodoItem = {
+            ...item,
+            text:
+              patch.text !== undefined && patch.text.trim()
+                ? patch.text.trim()
+                : item.text,
+            category: patch.category ?? item.category,
+            priority:
+              patch.priority !== undefined ? patch.priority : item.priority,
+            dueDate: patch.dueDate !== undefined ? patch.dueDate : item.dueDate,
+            dueTime: patch.dueTime !== undefined ? patch.dueTime : item.dueTime,
+            remindAt:
+              patch.remindAt !== undefined ? patch.remindAt : item.remindAt,
+            reminderEnabled:
+              patch.reminderEnabled !== undefined
+                ? patch.reminderEnabled
+                : item.reminderEnabled,
+            repeat: patch.repeat !== undefined ? patch.repeat : item.repeat,
+            repeatWeekday:
+              patch.repeatWeekday !== undefined
+                ? patch.repeatWeekday
+                : item.repeatWeekday,
+            tag: cleanTag !== undefined ? cleanTag : item.tag,
+          };
+          if (patch.dueDate !== undefined || patch.dueTime !== undefined || patch.remindAt !== undefined) {
+            next.lastRemindedKey = null;
+          }
+          return next;
+        });
+        const nextTags =
+          cleanTag &&
+          !state.todoSettings.customTags.includes(cleanTag) &&
+          state.todoSettings.customTags.length < 16
+            ? [...state.todoSettings.customTags, cleanTag]
+            : state.todoSettings.customTags;
+        return {
+          todos,
+          ...(nextTags !== state.todoSettings.customTags
+            ? { todoSettings: { ...state.todoSettings, customTags: nextTags } }
+            : {}),
+        };
+      });
       scheduleSave();
     },
 
     toggleTodo: (id) => {
       const target = get().todos.find((item) => item.id === id);
       if (!target) return;
-      pushUndo(target.done ? "取消完成待办" : "完成待办");
-      set((state) => ({
-        todos: state.todos.map((item) =>
-          item.id === id ? { ...item, done: !item.done } : item,
-        ),
-      }));
+      const becomingDone = !target.done;
+      pushUndo(becomingDone ? "完成待办" : "取消完成待办");
+      const now = Date.now();
+      const todayKey = formatLocalDateKey(new Date(now));
+
+      set((state) => {
+        let spawned: TodoItem | null = null;
+        if (becomingDone && target.repeat && target.repeat !== "none") {
+          const nextDate = computeNextRepeatDate(
+            target.dueDate,
+            target.repeat,
+            target.repeatWeekday,
+            todayKey,
+          );
+          spawned = {
+            ...target,
+            id: makeId("todo"),
+            done: false,
+            completedAt: null,
+            createdAt: now + 1,
+            dueDate: nextDate,
+            lastRemindedKey: null,
+            subtasks: target.subtasks?.map((s) => ({ ...s, done: false })),
+          };
+        }
+
+        const updated = state.todos.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                done: becomingDone,
+                completedAt: becomingDone ? now : null,
+              }
+            : item,
+        );
+        return {
+          todos: spawned ? [spawned, ...updated] : updated,
+        };
+      });
       scheduleSave();
     },
 
@@ -1368,6 +1767,206 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       };
       set((state) => ({
         todos: state.todos.filter((item) => item.id !== id),
+        trash: [trashed, ...pruneExpiredTrash(state.trash)],
+      }));
+      scheduleSave();
+    },
+
+    addSubtask: (todoId, text) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const target = get().todos.find((t) => t.id === todoId);
+      if (!target) return;
+      pushUndo(`新增子任务「${trimmed}」`);
+      const sub: TodoSubtask = {
+        id: makeId("sub"),
+        text: trimmed.slice(0, 60),
+        done: false,
+      };
+      set((state) => ({
+        todos: state.todos.map((item) =>
+          item.id === todoId
+            ? { ...item, subtasks: [...(item.subtasks ?? []), sub] }
+            : item,
+        ),
+      }));
+      scheduleSave();
+    },
+
+    toggleSubtask: (todoId, subtaskId) => {
+      const target = get().todos.find((t) => t.id === todoId);
+      if (!target?.subtasks?.some((s) => s.id === subtaskId)) return;
+      pushUndo("切换子任务状态");
+      set((state) => ({
+        todos: state.todos.map((item) =>
+          item.id === todoId
+            ? {
+                ...item,
+                subtasks: (item.subtasks ?? []).map((s) =>
+                  s.id === subtaskId ? { ...s, done: !s.done } : s,
+                ),
+              }
+            : item,
+        ),
+      }));
+      scheduleSave();
+    },
+
+    deleteSubtask: (todoId, subtaskId) => {
+      const target = get().todos.find((t) => t.id === todoId);
+      if (!target?.subtasks?.some((s) => s.id === subtaskId)) return;
+      pushUndo("删除子任务");
+      set((state) => ({
+        todos: state.todos.map((item) => {
+          if (item.id !== todoId) return item;
+          const remaining = (item.subtasks ?? []).filter(
+            (s) => s.id !== subtaskId,
+          );
+          return {
+            ...item,
+            subtasks: remaining.length > 0 ? remaining : undefined,
+          };
+        }),
+      }));
+      scheduleSave();
+    },
+
+    reorderTodos: (dragId, targetId, orderedIds) => {
+      if (dragId === targetId) return;
+      const fromIdx = orderedIds.indexOf(dragId);
+      const toIdx = orderedIds.indexOf(targetId);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const nextOrder = [...orderedIds];
+      const [moved] = nextOrder.splice(fromIdx, 1);
+      nextOrder.splice(toIdx, 0, moved);
+      const orderMap = new Map(nextOrder.map((id, idx) => [id, idx]));
+      pushUndo("调整待办顺序");
+      set((state) => ({
+        todos: state.todos.map((item) => {
+          const idx = orderMap.get(item.id);
+          return idx !== undefined ? { ...item, sortOrder: idx } : item;
+        }),
+      }));
+      scheduleSave();
+    },
+
+    postponeOverdueTodos: (todayKey, silent = false) => {
+      const overdueCount = get().todos.filter(
+        (item) => !item.done && item.dueDate && item.dueDate < todayKey,
+      ).length;
+      if (overdueCount === 0) return 0;
+      if (!silent) {
+        pushUndo(`顺延 ${overdueCount} 项逾期事项到今天`);
+      }
+      set((state) => ({
+        todos: state.todos.map((item) =>
+          !item.done && item.dueDate && item.dueDate < todayKey
+            ? { ...item, dueDate: todayKey, lastRemindedKey: null }
+            : item,
+        ),
+      }));
+      scheduleSave();
+      return overdueCount;
+    },
+
+    markTodoReminded: (id, reminderKey) => {
+      const target = get().todos.find((t) => t.id === id);
+      if (!target || target.lastRemindedKey === reminderKey) return;
+      set((state) => ({
+        todos: state.todos.map((item) =>
+          item.id === id ? { ...item, lastRemindedKey: reminderKey } : item,
+        ),
+      }));
+      scheduleSave();
+    },
+
+    updateTodoSettings: (patch) => {
+      set((state) => ({
+        todoSettings: {
+          ...state.todoSettings,
+          ...patch,
+        },
+      }));
+      scheduleSave();
+    },
+
+    addCustomTag: (tag) => {
+      const trimmed = tag.trim().slice(0, 12);
+      if (!trimmed) return;
+      const cur = get().todoSettings.customTags;
+      if (cur.includes(trimmed) || cur.length >= 16) return;
+      set((state) => ({
+        todoSettings: {
+          ...state.todoSettings,
+          customTags: [...state.todoSettings.customTags, trimmed],
+        },
+      }));
+      scheduleSave();
+    },
+
+    removeCustomTag: (tag) => {
+      const cur = get().todoSettings.customTags;
+      if (!cur.includes(tag)) return;
+      set((state) => ({
+        todoSettings: {
+          ...state.todoSettings,
+          customTags: state.todoSettings.customTags.filter((t) => t !== tag),
+        },
+      }));
+      scheduleSave();
+    },
+
+    addScheduleItem: (payload) => {
+      const title = payload.title.trim().slice(0, 60);
+      if (!title || !isDateKey(payload.date) || !isValidTimeHHMM(payload.startTime)) {
+        return;
+      }
+      pushUndo(`添加日程「${title}」`);
+      const next: ScheduleItem = {
+        id: makeId("sch"),
+        date: payload.date,
+        startTime: payload.startTime,
+        endTime:
+          payload.endTime && isValidTimeHHMM(payload.endTime)
+            ? payload.endTime
+            : null,
+        title,
+        color: payload.color,
+        done: false,
+      };
+      set((state) => ({
+        scheduleItems: [...state.scheduleItems, next].sort((a, b) =>
+          a.startTime.localeCompare(b.startTime),
+        ),
+      }));
+      scheduleSave();
+    },
+
+    toggleScheduleItem: (id) => {
+      const target = get().scheduleItems.find((s) => s.id === id);
+      if (!target) return;
+      pushUndo(target.done ? "取消完成日程" : "完成日程");
+      set((state) => ({
+        scheduleItems: state.scheduleItems.map((item) =>
+          item.id === id ? { ...item, done: !item.done } : item,
+        ),
+      }));
+      scheduleSave();
+    },
+
+    deleteScheduleItem: (id) => {
+      const target = get().scheduleItems.find((s) => s.id === id);
+      if (!target) return;
+      pushUndo(`删除日程「${target.title}」`);
+      const trashed: TrashItem = {
+        id: makeId("trash"),
+        kind: "schedule",
+        title: `${target.startTime} ${target.title}`,
+        deletedAt: Date.now(),
+        payload: target,
+      };
+      set((state) => ({
+        scheduleItems: state.scheduleItems.filter((item) => item.id !== id),
         trash: [trashed, ...pruneExpiredTrash(state.trash)],
       }));
       scheduleSave();

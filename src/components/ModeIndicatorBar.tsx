@@ -91,7 +91,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
             <h1 className="font-display text-sm font-semibold text-cozy-cocoa tracking-wide flex items-center gap-1.5">
               CozyDesk
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-cozy-beige text-cozy-latte border border-cozy-border">
-                v0.6
+                v0.7
               </span>
             </h1>
             <p

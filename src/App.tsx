@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Bell, Check, X } from "lucide-react";
 import { DailyQuoteSticker } from "./components/DailyQuoteSticker";
 import { ModeIndicatorBar } from "./components/ModeIndicatorBar";
 import { WallpaperCanvas } from "./components/WallpaperCanvas";
@@ -12,6 +13,7 @@ import {
   takeRecoveryNotice,
   type InteractiveRect,
 } from "./lib/desktopBridge";
+import { useTodoReminders } from "./lib/useTodoReminders";
 import { useDesktopStore } from "./stores/desktopStore";
 import { useJournalStore } from "./stores/journalStore";
 
@@ -73,6 +75,8 @@ export default function App() {
   const loadError = useJournalStore((state) => state.hydrated ? null : state.saveError);
   const wallpaperMode = useJournalStore((state) => state.wallpaper.mode);
   const flushSave = useJournalStore((state) => state.flushSave);
+  const toggleTodo = useJournalStore((state) => state.toggleTodo);
+  const { alerts: reminderAlerts, dismissAlert } = useTodoReminders();
 
   const [hasOpenedSettings, setHasOpenedSettings] = useState(settingsOpen);
   const [hasOpenedGuide, setHasOpenedGuide] = useState(guideOpen);
@@ -425,6 +429,62 @@ export default function App() {
         >
           显示手账组件
         </button>
+      )}
+      {reminderAlerts.length > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-cozy-interactive="true"
+          className="fixed bottom-5 right-5 z-[75] flex flex-col gap-2 max-w-[320px]"
+        >
+          {reminderAlerts.map((alert) => (
+            <div
+              key={alert.id}
+              className="rounded-2xl cozy-opaque-popover border-[1.5px] border-cozy-peach/70 shadow-journal px-3.5 py-2.5 flex items-start gap-2.5 text-cozy-cocoa"
+            >
+              <div className="w-7 h-7 rounded-xl bg-cozy-star/35 border border-cozy-star-stroke/50 flex items-center justify-center shrink-0 mt-0.5">
+                <Bell className="w-3.5 h-3.5 text-cozy-cocoa" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-semibold text-cozy-coral">
+                  定时提醒 · {alert.timeLabel}
+                  {alert.tag ? ` · #${alert.tag}` : ""}
+                </div>
+                <div className="text-xs font-semibold truncate mt-0.5">
+                  {alert.title}
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleTodo(alert.todoId);
+                      dismissAlert(alert.id);
+                    }}
+                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[10px] font-semibold"
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                    标记完成
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissAlert(alert.id)}
+                    className="px-2 py-0.5 rounded-lg bg-cozy-beige hover:bg-cozy-sakura/55 border border-cozy-border text-[10px] text-cozy-latte"
+                  >
+                    知道了
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭提醒"
+                onClick={() => dismissAlert(alert.id)}
+                className="text-cozy-latte hover:text-cozy-cocoa"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
       {hasOpenedQuickCapture && (
         <Suspense fallback={null}>

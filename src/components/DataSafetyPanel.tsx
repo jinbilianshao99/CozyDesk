@@ -30,6 +30,7 @@ const KIND_LABELS: Record<TrashKind, string> = {
   memo: "便签",
   plan: "计划",
   countdown: "倒数日",
+  schedule: "日程",
 };
 
 function formatBytes(bytes: number): string {

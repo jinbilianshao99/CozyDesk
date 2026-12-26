@@ -1,10 +1,26 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ListTodo, NotebookPen, Sparkles, X } from "lucide-react";
+import {
+  Bell,
+  CalendarClock,
+  ListTodo,
+  NotebookPen,
+  Repeat,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { useLocalDay } from "../lib/localDay";
+import { formatLocalDateKey, parseSmartTodo } from "../lib/smartTodoParser";
+import {
+  PRIORITY_META,
+  formatDueBadge,
+  formatRepeatBadge,
+} from "../lib/smartTodoUtils";
 import { useDesktopStore } from "../stores/desktopStore";
 import {
   useJournalStore,
   type MemoPaperTheme,
+  type TodoPriority,
   type TodoTab,
 } from "../stores/journalStore";
 
@@ -14,15 +30,28 @@ export const QuickCaptureModal = memo(function QuickCaptureModal() {
   const setQuickCapture = useDesktopStore((state) => state.setQuickCapture);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
 
+  const today = useLocalDay();
+  const todayKey = useMemo(() => formatLocalDateKey(today), [today]);
+
   const addTodo = useJournalStore((state) => state.addTodo);
   const addMemo = useJournalStore((state) => state.addMemo);
   const updateMemo = useJournalStore((state) => state.updateMemo);
+  const customTags = useJournalStore((state) => state.todoSettings.customTags);
 
   const [todoCategory, setTodoCategory] = useState<TodoTab>("today");
   const [todoText, setTodoText] = useState("");
+  const [todoPriority, setTodoPriority] = useState<TodoPriority>("normal");
+  const [todoTag, setTodoTag] = useState<string | null>(null);
   const [memoTitle, setMemoTitle] = useState("");
   const [memoContent, setMemoContent] = useState("");
   const [memoTheme, setMemoTheme] = useState<MemoPaperTheme>("cream");
+
+  const parsedTodo = useMemo(() => {
+    const trimmed = todoText.trim();
+    if (!trimmed) return null;
+    const res = parseSmartTodo(trimmed, today);
+    return res.matched ? res : null;
+  }, [todoText, today]);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const memoRef = useRef<HTMLTextAreaElement | null>(null);
@@ -49,8 +78,27 @@ export const QuickCaptureModal = memo(function QuickCaptureModal() {
     if (tab === "todo") {
       const trimmed = todoText.trim();
       if (!trimmed) return;
-      addTodo(trimmed, todoCategory);
+      const parsed = parseSmartTodo(trimmed, today);
+      const priority =
+        parsed.priority !== "normal" ? parsed.priority : todoPriority;
+      const tag = parsed.tag ?? todoTag;
+      if (parsed.matched || priority !== "normal" || tag) {
+        addTodo(parsed.text, todoCategory, {
+          dueDate: parsed.dueDate,
+          dueTime: parsed.dueTime,
+          remindAt: parsed.remindAt,
+          reminderEnabled: parsed.reminderEnabled,
+          repeat: parsed.repeat,
+          repeatWeekday: parsed.repeatWeekday,
+          priority,
+          tag,
+        });
+      } else {
+        addTodo(trimmed, todoCategory);
+      }
       setTodoText("");
+      setTodoPriority("normal");
+      setTodoTag(null);
       recordInteraction("快捷记录：添加待办");
       setQuickCapture(false);
       return;
@@ -154,6 +202,83 @@ export const QuickCaptureModal = memo(function QuickCaptureModal() {
                   placeholder="输入想做的事情，回车立即记录..."
                   className="w-full rounded-xl bg-cozy-beige/55 border border-cozy-border px-3 py-2 text-sm text-cozy-cocoa placeholder:text-cozy-latte/80 focus:outline-none focus:border-cozy-peach select-text"
                 />
+                {parsedTodo && (
+                  <div className="flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cozy-sakura/35 border border-cozy-peach/45 text-[10px] text-cozy-cocoa">
+                    <Sparkles className="w-3 h-3 text-cozy-coral shrink-0" />
+                    <span className="font-semibold">{parsedTodo.text}</span>
+                    {(() => {
+                      const due = formatDueBadge(
+                        parsedTodo.dueDate,
+                        parsedTodo.dueTime,
+                        todayKey,
+                      );
+                      return due ? (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-cozy-paper border border-cozy-border">
+                          <CalendarClock className="w-2.5 h-2.5 text-cozy-sky" />
+                          {due.label}
+                        </span>
+                      ) : null;
+                    })()}
+                    {parsedTodo.reminderEnabled && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-cozy-star/35 border border-cozy-star-stroke/45">
+                        <Bell className="w-2.5 h-2.5 text-cozy-star-stroke" />
+                        定时提醒
+                      </span>
+                    )}
+                    {(() => {
+                      const rep = formatRepeatBadge(
+                        parsedTodo.repeat,
+                        parsedTodo.repeatWeekday,
+                      );
+                      return rep ? (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-cozy-mint border border-cozy-mint-border">
+                          <Repeat className="w-2.5 h-2.5 text-cozy-sage" />
+                          {rep}
+                        </span>
+                      ) : null;
+                    })()}
+                    {parsedTodo.tag && (
+                      <span className="px-1.5 py-0.5 rounded bg-cozy-paper border border-cozy-border text-cozy-latte">
+                        #{parsedTodo.tag}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  {(["normal", "important", "urgent"] as TodoPriority[]).map(
+                    (p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setTodoPriority(p)}
+                        className={`px-2 py-0.5 rounded-md border transition-colors ${
+                          todoPriority === p
+                            ? PRIORITY_META[p].badgeClass
+                            : "bg-cozy-paper border-cozy-border text-cozy-latte"
+                        }`}
+                      >
+                        {PRIORITY_META[p].label}
+                      </button>
+                    ),
+                  )}
+                  <span className="text-cozy-border">|</span>
+                  {customTags.slice(0, 6).map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() =>
+                        setTodoTag((prev) => (prev === tag ? null : tag))
+                      }
+                      className={`px-2 py-0.5 rounded-md border transition-colors ${
+                        todoTag === tag
+                          ? "bg-cozy-sakura/70 border-cozy-peach text-cozy-cocoa font-semibold"
+                          : "bg-cozy-paper border-cozy-border text-cozy-latte"
+                      }`}
+                    >
+                      #{tag}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex items-center justify-between text-[11px]">
                   <div className="flex items-center gap-1.5">
                     {(

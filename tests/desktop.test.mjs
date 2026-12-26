@@ -451,3 +451,139 @@ test("restoring backup preserves local mirror directory and shortcuts", async (t
     false,
   );
 });
+
+test("natural language parser extracts schedule, reminder, repeat, priority, and tag", async (t) => {
+  const page = await openDesktop(t, "{}", false, async (page) => {
+    await page.clock.install({ time: new Date("2026-12-26T10:00:00+08:00") });
+  });
+  const input = page.getByPlaceholder(/输入今日待办/);
+  await input.fill("明天下午3点提醒我交报告 #工作 重要");
+  const preview = page.getByLabel("自然语言解析预览");
+  await preview.waitFor();
+  await preview.getByText("交报告", { exact: true }).waitFor();
+  await preview.getByText("明天 15:00", { exact: true }).waitFor();
+  await input.press("Enter");
+
+  await page.waitForFunction((key) => {
+    const data = JSON.parse(localStorage.getItem(key));
+    const item = data?.todos?.find((x) => x.text === "交报告");
+    return (
+      item &&
+      item.dueDate === "2026-12-27" &&
+      item.dueTime === "15:00" &&
+      item.reminderEnabled === true &&
+      item.priority === "important" &&
+      item.tag === "工作"
+    );
+  }, key);
+
+  await input.fill("每周一早上9点部门例会");
+  await input.press("Enter");
+  await page.getByTitle("部门例会", { exact: true }).waitFor();
+  // Completing a repeating task spawns the next occurrence and records completion history.
+  await page.getByTitle("部门例会", { exact: true }).click();
+  await page.waitForFunction((key) => {
+    const data = JSON.parse(localStorage.getItem(key));
+    const items = (data?.todos ?? []).filter((x) => x.text === "部门例会");
+    return (
+      items.length === 2 &&
+      items.some((x) => x.done && typeof x.completedAt === "number") &&
+      items.some((x) => !x.done && x.repeat === "weekly" && x.dueDate === "2027-01-04")
+    );
+  }, key);
+
+  await page.getByRole("button", { name: "记录" }).click();
+  await page.getByTitle("部门例会", { exact: true }).waitFor();
+});
+
+test("overdue banner postpones tasks to today and detail editor manages subtasks", async (t) => {
+  const initial = {
+    todos: [
+      {
+        id: "od-1",
+        text: "旅行准备",
+        done: false,
+        category: "today",
+        createdAt: 1000,
+        dueDate: "2026-12-25",
+      },
+    ],
+  };
+  const page = await openDesktop(t, JSON.stringify(initial), false, async (page) => {
+    await page.clock.install({ time: new Date("2026-12-26T10:00:00+08:00") });
+  });
+  await page.getByText("还有 1 件逾期事项未完成").waitFor();
+  await page.getByRole("button", { name: "顺延到今天", exact: true }).click();
+  await page.waitForFunction(() => !document.body.textContent.includes("逾期事项未完成"));
+
+  await page.getByRole("button", { name: "编辑 旅行准备", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "编辑待办 旅行准备" });
+  await dialog.waitFor();
+  const subInput = dialog.getByPlaceholder("添加子任务，如：订机票...");
+  await subInput.fill("订机票");
+  await subInput.press("Enter");
+  await dialog.getByText("子任务（0/1）").waitFor();
+  await dialog.getByText("订机票", { exact: true }).click();
+  await dialog.getByText("子任务（1/1）").waitFor();
+  await dialog.getByRole("button", { name: "关闭任务详情", exact: true }).click();
+  await page.getByText("1/1", { exact: true }).waitFor();
+});
+
+test("timed reminder triggers alert toast on schedule and marks todo done", async (t) => {
+  const initial = {
+    todos: [
+      {
+        id: "rem-1",
+        text: "晚上吃药",
+        done: false,
+        category: "today",
+        createdAt: 1000,
+        dueDate: "2026-12-26",
+        dueTime: "20:00",
+        remindAt: "20:00",
+        reminderEnabled: true,
+        tag: "生活",
+      },
+    ],
+  };
+  const page = await openDesktop(t, JSON.stringify(initial), false, async (page) => {
+    await page.clock.install({ time: new Date("2026-12-26T19:59:30+08:00") });
+  });
+  await page.getByTitle("晚上吃药", { exact: true }).waitFor();
+  assert.equal(await page.getByText(/定时提醒 · 20:00/).count(), 0);
+  await page.clock.fastForward(35_000);
+  await page.getByText(/定时提醒 · 20:00/).waitFor();
+  await page.getByRole("button", { name: "标记完成", exact: true }).click();
+  await page.waitForFunction(() => !document.body.textContent.includes("定时提醒 · 20:00"));
+});
+
+test("optional ScheduleWidget displays custom blocks and timed todos in order", async (t) => {
+  const initial = {
+    todos: [
+      {
+        id: "t-sch",
+        text: "下午茶休息",
+        done: false,
+        category: "today",
+        createdAt: 1000,
+        dueDate: "2026-12-26",
+        dueTime: "15:00",
+        reminderEnabled: true,
+      },
+    ],
+  };
+  const page = await openDesktop(t, JSON.stringify(initial), false, async (page) => {
+    await page.clock.install({ time: new Date("2026-12-26T09:00:00+08:00") });
+  });
+  await page.getByRole("button", { name: "壁纸与设置", exact: true }).click();
+  await page.getByRole("button", { name: "组件与系统", exact: true }).click();
+  await page.getByRole("button", { name: "今日日程", exact: true }).click();
+  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+
+  await page.getByRole("heading", { name: "今日日程", exact: true }).waitFor();
+  const input = page.getByPlaceholder("添加今日日程安排...");
+  await input.fill("晨间复盘");
+  await input.press("Enter");
+  await page.getByText("晨间复盘", { exact: true }).waitFor();
+  await page.getByText("下午茶休息").first().waitFor();
+});

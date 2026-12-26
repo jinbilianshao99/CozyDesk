@@ -88,6 +88,86 @@ fn records<'a>(
     Ok(ids)
 }
 
+pub fn valid_time(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    if b.len() != 5 || b[2] != b':' {
+        return false;
+    }
+    let Ok(hour) = raw[0..2].parse::<u32>() else {
+        return false;
+    };
+    let Ok(minute) = raw[3..5].parse::<u32>() else {
+        return false;
+    };
+    hour <= 23 && minute <= 59
+}
+
+fn valid_optional_todo_fields(v: &Value) -> bool {
+    if let Some(p) = v.get("priority")
+        && !matches!(p.as_str(), Some("urgent" | "important" | "normal"))
+    {
+        return false;
+    }
+    if let Some(d) = v.get("dueDate")
+        && !(d.is_null() || d.as_str().is_some_and(valid_date))
+    {
+        return false;
+    }
+    for time_field in ["dueTime", "remindAt"] {
+        if let Some(t) = v.get(time_field)
+            && !(t.is_null() || t.as_str().is_some_and(valid_time))
+        {
+            return false;
+        }
+    }
+    if let Some(r) = v.get("reminderEnabled")
+        && !r.is_boolean()
+    {
+        return false;
+    }
+    if let Some(rep) = v.get("repeat")
+        && !matches!(
+            rep.as_str(),
+            Some("none" | "daily" | "weekdays" | "weekly" | "monthly")
+        )
+    {
+        return false;
+    }
+    if let Some(dow) = v.get("repeatWeekday")
+        && !(dow.is_null() || dow.as_u64().is_some_and(|n| n <= 6))
+    {
+        return false;
+    }
+    if let Some(tag) = v.get("tag")
+        && !(tag.is_null() || tag.is_string())
+    {
+        return false;
+    }
+    if let Some(subs) = v.get("subtasks") {
+        let Some(arr) = subs.as_array() else {
+            return false;
+        };
+        if !arr.iter().all(|s| {
+            s["id"].as_str().is_some_and(|id| !id.trim().is_empty())
+                && text(&s["text"])
+                && s["done"].is_boolean()
+        }) {
+            return false;
+        }
+    }
+    if let Some(c) = v.get("completedAt")
+        && !(c.is_null() || c.as_u64().is_some())
+    {
+        return false;
+    }
+    if let Some(o) = v.get("sortOrder")
+        && !(o.is_null() || o.is_number())
+    {
+        return false;
+    }
+    true
+}
+
 /// All released v1 backups share the journal collections. Older optional
 /// presentation fields are normalized by the frontend after validation.
 pub fn validate(data: &Value) -> Result<(), DesktopError> {
@@ -99,6 +179,7 @@ pub fn validate(data: &Value) -> Result<(), DesktopError> {
             && v["done"].is_boolean()
             && matches!(v["category"].as_str(), Some("today" | "longterm"))
             && v["createdAt"].is_u64()
+            && valid_optional_todo_fields(v)
     })?;
     records(data, "plans", |v| {
         text(&v["title"])
@@ -144,10 +225,21 @@ pub fn validate(data: &Value) -> Result<(), DesktopError> {
         records(data, "trash", |v| {
             matches!(
                 v["kind"].as_str(),
-                Some("todo" | "memo" | "plan" | "countdown")
+                Some("todo" | "memo" | "plan" | "countdown" | "schedule")
             ) && v["title"].is_string()
                 && v["deletedAt"].is_u64()
                 && v["payload"].is_object()
+        })?;
+    }
+    if data.get("scheduleItems").is_some() {
+        records(data, "scheduleItems", |v| {
+            text(&v["title"])
+                && color(v)
+                && v["date"].as_str().is_some_and(valid_date)
+                && v["startTime"].as_str().is_some_and(valid_time)
+                && v.get("endTime")
+                    .is_none_or(|e| e.is_null() || e.as_str().is_some_and(valid_time))
+                && v.get("done").is_none_or(Value::is_boolean)
         })?;
     }
     for field in [
@@ -157,6 +249,7 @@ pub fn validate(data: &Value) -> Result<(), DesktopError> {
         "typography",
         "shortcuts",
         "backupConfig",
+        "todoSettings",
     ] {
         if data.get(field).is_some_and(|v| !v.is_object()) {
             return Err(invalid(format!("{field} 设置格式无效")));
@@ -618,5 +711,46 @@ pub(crate) mod tests {
         assert_eq!(exported["backupConfig"]["customDir"], Value::Null);
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn validates_v07_smart_todo_and_schedule_items() {
+        let mut data = journal("智能效率桌面");
+        data["todos"] = json!([{
+            "id": "t-smart",
+            "text": "交报告",
+            "done": false,
+            "category": "today",
+            "createdAt": 1000,
+            "priority": "urgent",
+            "dueDate": "2026-12-27",
+            "dueTime": "15:00",
+            "remindAt": "15:00",
+            "reminderEnabled": true,
+            "repeat": "weekly",
+            "repeatWeekday": 1,
+            "tag": "工作",
+            "subtasks": [{"id": "s1", "text": "整理数据", "done": false}],
+            "sortOrder": 0
+        }]);
+        data["todoSettings"] = json!({"customTags": ["工作", "学习"], "autoPostpone": true});
+        data["scheduleItems"] = json!([{
+            "id": "sch-1",
+            "date": "2026-12-26",
+            "startTime": "09:30",
+            "endTime": "10:30",
+            "title": "产品评审",
+            "color": "blue",
+            "done": false
+        }]);
+        validate(&data).unwrap();
+
+        let mut bad_time = data.clone();
+        bad_time["todos"][0]["dueTime"] = json!("25:99");
+        assert!(validate(&bad_time).is_err());
+
+        let mut bad_schedule = data.clone();
+        bad_schedule["scheduleItems"][0]["startTime"] = json!("9am");
+        assert!(validate(&bad_schedule).is_err());
     }
 }

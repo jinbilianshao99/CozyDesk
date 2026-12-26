@@ -1,4 +1,4 @@
-# CozyDesk（暖系手账桌面） v0.6.0
+# CozyDesk（暖系手账桌面） v0.7.0
 
 常驻 Windows 桌面底层的“奶油粉棕手绘手账风”桌面效率与动态壁纸应用（基于 Tauri v2 + Rust Win32 API + React 18）。
 
@@ -10,12 +10,13 @@
 ### 核心手账组件
 - **月历 (`CalendarWidget`)**：农历、二十四节气（晴空蓝）、法定节假日与周末（珊瑚红）、`休/班` 角标、蜜桃粉今日圆环、贴纸印章（爱心/星星/蛋糕/雪花/小花）打卡与简短备忘。
 - **计划进度 (`ProgressWidget`)**：5 色分类圆点 + 任务名 + 5 颗可点击半星/整星评分，支持新增、编辑与删除。
-- **待办清单 (`TodoWidget`)**：手账信纸横线、今日/长期双 Tab、回车快捷添加、勾选变蜜桃粉删除线并自动沉底。
+- **待办清单 (`TodoWidget`)**：手账信纸横线、今日/长期/已完成记录三 Tab；内置**本地自然语言快速解析**（如 `明天下午3点提醒我交报告 #工作 重要`、`每周一早上9点部门例会`），支持截止日期、定时提醒（柔和桌面通知 + 应用内提醒条）、周期重复（每天/工作日/每周/每月，勾选完成自动生成下一次）、紧急/重要/普通优先级、自定义分类筛选、子任务、逾期提示与一键/自动顺延，以及短清单拖拽排序。
 - **便利贴备忘 (`MemoWidget`)**：和纸胶带装饰、多便签切换/并排、三色纸张底色（奶油白/樱花粉/薄荷绿）、失焦自动保存。
 
 ### 治愈拓展小组件（默认收纳于“壁纸与设置”中按需开启）
 - **热可可番茄钟 (`PomodoroWidget`)**：手绘马克杯 SVG 造型，支持 25/5、15/3、45/10 预设；计时中杯口飘出 CSS 动画热气、液面缓缓下降（休息时回升），结束时发送柔和系统通知。
 - **重要倒数日 (`CountdownWidget`)**：撕页手账小卡片样式，支持添加多个目标日期并自动计算剩余/已过天数。
+- **今日日程 (`ScheduleWidget`)**：垂直时间轴日程卡片，合并展示当日自定义日程块、带时间的待办事项与全天日历备忘，支持快捷添加、勾选完成与回收站软删除。
 
 ### 桌面系统与外观
 - **Win32 桌面置底**：`WS_EX_TOOLWINDOW` 隐藏任务栏与 `Alt+Tab`，绑定桌面壳层 owner 并在 `Win + D` 时保持可见且可交互。
@@ -69,8 +70,8 @@ npm run tauri build
 ```
 
 打包产物位于：
-- NSIS 安装包 `src-tauri/target/release/bundle/nsis/CozyDesk_0.6.0_x64-setup.exe`
-- MSI 安装包 `src-tauri/target/release/bundle/msi/CozyDesk_0.6.0_x64_zh-CN.msi`
+- NSIS 安装包 `src-tauri/target/release/bundle/nsis/CozyDesk_0.7.0_x64-setup.exe`
+- MSI 安装包 `src-tauri/target/release/bundle/msi/CozyDesk_0.7.0_x64_zh-CN.msi`
 - 主程序 `src-tauri/target/release/cozydesk.exe`。单独分发时需将仓库的 `data/` 目录与主程序放在一起以使用内置壁纸。
 
 **打包注意事项**：

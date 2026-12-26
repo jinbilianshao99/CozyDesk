@@ -9,6 +9,7 @@ export type TypographyTargetId =
   | "memo"
   | "pomodoro"
   | "countdown"
+  | "schedule"
   | "quote";
 
 export const ALL_TYPOGRAPHY_TARGETS: ReadonlyArray<TypographyTargetId> = [
@@ -19,6 +20,7 @@ export const ALL_TYPOGRAPHY_TARGETS: ReadonlyArray<TypographyTargetId> = [
   "quote",
   "pomodoro",
   "countdown",
+  "schedule",
 ];
 
 export const TYPOGRAPHY_TARGET_LABELS: Record<TypographyTargetId, string> = {
@@ -28,6 +30,7 @@ export const TYPOGRAPHY_TARGET_LABELS: Record<TypographyTargetId, string> = {
   memo: "便利贴备忘",
   pomodoro: "热可可番茄钟",
   countdown: "重要倒数日",
+  schedule: "今日日程",
   quote: "每日语录",
 };
 

@@ -38,6 +38,12 @@ const LazyCountdownWidget = lazy(() =>
   })),
 );
 
+const LazyScheduleWidget = lazy(() =>
+  import("./widgets/ScheduleWidget").then((m) => ({
+    default: m.ScheduleWidget,
+  })),
+);
+
 const GRID_TUPLE: [number, number] = [GRID_SNAP, GRID_SNAP];
 
 function renderWidget(id: WidgetId) {
@@ -64,6 +70,12 @@ function renderWidget(id: WidgetId) {
       return (
         <Suspense fallback={null}>
           <LazyCountdownWidget />
+        </Suspense>
+      );
+    case "schedule":
+      return (
+        <Suspense fallback={null}>
+          <LazyScheduleWidget />
         </Suspense>
       );
   }
