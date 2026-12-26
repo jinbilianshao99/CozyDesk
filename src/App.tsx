@@ -18,6 +18,8 @@ import { useTodoReminders } from "./lib/useTodoReminders";
 import { useDesktopStore } from "./stores/desktopStore";
 import { useJournalStore } from "./stores/journalStore";
 
+const LazyJournalExplorer = lazy(() => import("./components/JournalExplorer"));
+
 const LazySettingsModal = lazy(() =>
   import("./components/SettingsModal").then((m) => ({
     default: m.SettingsModal,
@@ -76,6 +78,9 @@ export default function App() {
   const toggleTodo = useJournalStore((state) => state.toggleTodo);
   const { alerts: reminderAlerts, dismissAlert } = useTodoReminders();
 
+  const [exploring, setExploring] = useState(false);
+  const showExplorer = useCallback(() => setExploring(true), []);
+  const explorerAllowed = hydrated && !widgetsHidden && !clickThrough && !settingsOpen && !guideOpen && !quickCaptureOpen;
   const [hasOpenedSettings, setHasOpenedSettings] = useState(settingsOpen);
   const [hasOpenedGuide, setHasOpenedGuide] = useState(guideOpen);
   const [hasOpenedQuickCapture, setHasOpenedQuickCapture] =
@@ -90,6 +95,7 @@ export default function App() {
   const prepareQuit = useCallback(async (discard = false) => {
     if (quitting.current) return;
     quitting.current = true;
+    setExploring(false);
     const root = document.getElementById("root");
     if (root) root.inert = true;
     try {
@@ -126,6 +132,21 @@ export default function App() {
       setHasOpenedQuickCapture(true);
     }
   }, [quickCaptureOpen]);
+
+  useEffect(() => {
+    if (!explorerAllowed || quitError) {
+      setExploring(false);
+      return;
+    }
+    const open = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey ||
+          !event.ctrlKey || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      if (!quitting.current) showExplorer();
+    };
+    window.addEventListener("keydown", open);
+    return () => window.removeEventListener("keydown", open);
+  }, [explorerAllowed, quitError, showExplorer]);
 
   // Global keyboard Undo/Redo outside native text inputs.
   useEffect(() => {
@@ -254,7 +275,7 @@ export default function App() {
     if (!isTauri) return;
 
     const fullInteractive =
-      !layoutLocked || settingsOpen || guideOpen || quickCaptureOpen || !!quitError;
+      !layoutLocked || settingsOpen || guideOpen || quickCaptureOpen || exploring || !!quitError;
     if (fullInteractive) {
       const key = "1|";
       if (key !== lastRegionsKeyRef.current) {
@@ -381,7 +402,7 @@ export default function App() {
       unsubscribeJournal();
       window.removeEventListener("resize", scheduleReport);
     };
-  }, [isTauri, layoutLocked, settingsOpen, guideOpen, quickCaptureOpen, quitError]);
+  }, [isTauri, layoutLocked, settingsOpen, guideOpen, quickCaptureOpen, exploring, quitError]);
 
   // Wait for the saved layout before mounting widgets or loading optional chunks.
   if (!hydrated) {
@@ -409,7 +430,12 @@ export default function App() {
       {showFallbackWallpaper && <WallpaperLayer />}
       {showMainCanvas && <WallpaperCanvas />}
       {!widgetsHidden && <DailyQuoteSticker />}
-      {!widgetsHidden && <ModeIndicatorBar />}
+      {!widgetsHidden && <ModeIndicatorBar openJournal={showExplorer} />}
+      {exploring && explorerAllowed && !quitError && (
+        <Suspense fallback={null}>
+          <LazyJournalExplorer onClose={() => setExploring(false)} />
+        </Suspense>
+      )}
       {!widgetsHidden && <WidgetCanvas />}
       {widgetsHidden && (
         <button

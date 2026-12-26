@@ -747,3 +747,197 @@ test("trash restore retains both records when an imported ID is already in use",
   assert.notEqual(data.todos[0].id, data.todos[1].id);
   assert.equal(data.trash.length, 0);
 });
+
+function explorerFixture() {
+  return {
+    onboardingCompleted: true,
+    todos: [
+      {id:"a",text:"发送周计划",done:false,category:"today",createdAt:1,tag:"工作",dueDate:"2026-12-28",
+       dueTime:"10:00",repeat:"weekly",subtasks:[{id:"s",text:"校对 PDF",done:false}]},
+      {id:"b",text:"采购咖啡豆",done:true,category:"today",createdAt:2,dueDate:"2026-12-27",
+       completedAt:Date.parse("2027-01-01T01:00:00+08:00")},
+      {id:"c",text:"月底对账",done:false,category:"longterm",createdAt:3,dueDate:"2026-12-31",repeat:"monthly"},
+    ],
+    scheduleItems:[{id:"a",title:"发布会",date:"2027-01-03",startTime:"12:00",color:"blue"}],
+    plans:[{id:"a",title:"春季阅读",color:"green",stars:3.5}],
+    countdowns:[{id:"a",title:"旅行出发",targetDate:"2027-01-04",color:"pink"}],
+    calendarCheckIns:{"2027-01-02":{note:"私人打卡内容",stamp:"heart",updatedAt:1}},
+    memos:[{id:"a",title:"采购清单",content:"私人便签内容",theme:"mint",updatedAt:1},
+      {id:"m",title:"另一页",content:"打开这一页",theme:"cream",updatedAt:2}],
+    activeMemoId:"a",
+  };
+}
+async function openExplorer(t, data=explorerFixture()) {
+  const page=await openDesktop(t,JSON.stringify(data),false,async (page)=>{
+    await page.clock.install({time:new Date("2027-01-01T13:00:00+08:00")});
+  });
+  const launch = page.getByRole("button",{name:"搜索与周览",exact:true});
+  await launch.waitFor();
+  await page.keyboard.press("Control+k");
+  const panel=page.getByRole("dialog",{name:"搜索与周览"});
+  await panel.waitFor();
+  return {page,panel,query:panel.getByRole("combobox",{name:"搜索手账"}),
+    button:name=>panel.getByRole("button",{name,exact:true})};
+}
+
+test("explorer searches all six sources, subtasks and combined keywords without retaining queries",async t=>{
+  const {page,panel,query,button}=await openExplorer(t);
+  assert.ok(await query.evaluate(el=>el===document.activeElement));
+  for (const [text,title] of [["#工作 ｐｄｆ","发送周计划"],["私人便签内容","采购清单"],
+    ["私人打卡","爱心打卡"],["春季阅读","春季阅读"],["出发 2027-01-04","旅行出发"],["发布 12:00","发布会"]]) {
+    await query.fill(text);
+    await panel.getByRole("heading",{name:title,exact:true}).waitFor();
+    assert.equal(await panel.getByRole("listbox").getByRole("option").count(),1);
+  }
+  await query.fill("没有这样的条目");
+  await button("清除筛选").click();
+  await button("便签").click();
+  await query.fill("另一页");
+  await button("打开便签").click();
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).activeMemoId==="m",key);
+  assert.equal(await page.getByLabel("便签正文").inputValue(),"打开这一页");
+  await page.keyboard.press("Control+k");
+  await query.waitFor();
+  assert.equal(await query.inputValue(),"");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({state:"detached"});
+});
+
+test("explorer moves overdue tasks without losing recurrence and supports undo",async t=>{
+  const {page,panel,query,button}=await openExplorer(t);
+  await panel.getByLabel("完成状态").selectOption("overdue");
+  assert.equal(await panel.getByRole("listbox").getByRole("option").count(),2);
+  await query.fill("周计划");
+  await panel.getByRole("checkbox",{name:"校对 PDF"}).check();
+  await button("移到明天").click();
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).todos[0].dueDate==="2027-01-02",key);
+  const saved=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).todos[0],key);
+  assert.equal(saved.repeatWeekday,1);
+  assert.equal(saved.subtasks[0].done,true);
+  await button("撤销").click();
+  await button("移到今天").click();
+  await panel.getByLabel("完成状态").selectOption("all");
+  await button("标记完成").click();
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).todos.some(t=>t.text==="发送周计划"&&t.dueDate==="2027-01-04"),key);
+  await query.fill("月底对账");
+  await button("移到明天").click();
+  await button("标记完成").click();
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).todos.some(t=>t.dueDate==="2027-02-28"&&t.repeatMonthDay===31),key);
+});
+
+test("explorer week crosses New Year, tracks actual completions and excludes private notes from reports",async t=>{
+  const {page,panel,button}=await openExplorer(t);
+  await button("周览").click();
+  await panel.getByText("2026-12-28 至 2027-01-03").waitFor();
+  await button("2027-01-01").click();
+  await panel.getByRole("heading",{name:"采购咖啡豆"}).waitFor();
+  assert.equal(await panel.getByRole("listbox").getByRole("option").count(),1);
+  await button("2027-01-03").click();
+  await button("标记完成").click();
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).scheduleItems[0].done,key);
+  await button("预览周报").click();
+  const report=await panel.getByLabel("周报预览").inputValue();
+  assert.match(report,/完成待办 1 项，待完成 2 项，日程 1 项/);
+  assert.equal(report.split("采购咖啡豆").length,2);
+  assert.match(report,/\[已完成\] 日程 12:00 发布会/);
+  assert.doesNotMatch(report,/私人|旅行出发|另一页/);
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async()=>{throw new Error("denied");}}}));
+  await button("复制周报").click();
+  await panel.getByText(/已选中全文/).waitFor();
+  assert.equal(await panel.getByLabel("周报预览").evaluate(e=>e.selectionEnd-e.selectionStart),report.length);
+  await button("返回周览").click();
+  await button("下一周").click();
+  await panel.getByRole("heading",{name:"旅行出发"}).waitFor();
+  await button("本周").click();
+  assert.equal(await panel.getByRole("listbox").getByRole("option").count(),5);
+});
+
+test("explorer is lazy, bounds large lists, handles arrows and respects privacy mode",async t=>{
+  const data=explorerFixture();
+  data.todos=Array.from({length:2000},(_,i)=>({id:String(i),text:"检索测试"+i,done:false,createdAt:1,category:"today"}));
+  const page=await openDesktop(t,JSON.stringify(data));
+  const launch=page.getByRole("button",{name:"搜索与周览",exact:true});
+  await launch.waitFor();
+  assert.ok(!(await startupScripts(page)).some(url=>url.includes("JournalExplorer")));
+  await launch.click();
+  const panel=page.getByRole("dialog",{name:"搜索与周览"});
+  const query=panel.getByRole("combobox",{name:"搜索手账"});
+  await query.fill("检索测试");
+  assert.equal(await panel.getByRole("listbox").getByRole("option").count(),40);
+  await query.press("ArrowDown");
+  await panel.getByRole("heading",{name:"检索测试1",exact:true}).waitFor();
+  await panel.getByRole("button",{name:"下一页"}).click();
+  await panel.getByRole("heading",{name:"检索测试40",exact:true}).waitFor();
+  await query.fill("检索测试1999");
+  await query.press("Enter");
+  assert.ok(await panel.getByRole("article").evaluate(el=>el===document.activeElement));
+  await page.keyboard.press("Escape");
+  await page.getByTitle(/隐私模式/).click();
+  await page.getByRole("button",{name:"显示手账组件"}).waitFor();
+  await page.keyboard.press("Control+k");
+  assert.equal(await panel.count(),0);
+});
+
+test("explorer and toolbar fit 1024 to 1920 pixel desktops", async t=>{
+  const page=await openDesktop(t,JSON.stringify(explorerFixture()));
+  const bar=page.locator('[data-cozy-guide-target="topbar"]');
+  await bar.waitFor();
+  for (const width of [1920,1536,1366,1280,1024]) {
+    await page.setViewportSize({width,height:768});
+    await page.waitForTimeout(420);
+    const rect=await bar.boundingBox();
+    assert.ok(rect.y+rect.height<=96,"toolbar overlaps widgets at "+width);
+  }
+  await page.getByRole("button",{name:"搜索与周览",exact:true}).click();
+  const modal=page.getByRole("dialog",{name:"搜索与周览"});
+  await modal.waitFor();
+  assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight));
+});
+
+test("explorer highlights matching text deep in long notes and copies only a user-selected report",async t=>{
+  const fixture=explorerFixture();
+  fixture.memos[0].content="前文".repeat(5000)+"航班号 CZ321";
+  const {page,panel,query,button}=await openExplorer(t,fixture);
+  await query.fill("cz321");
+  await panel.locator("mark").filter({hasText:"CZ321"}).waitFor();
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{window.testReport=text;}}}));
+  await button("周览").click();
+  await button("预览周报").click();
+  const expected=await panel.getByLabel("周报预览").inputValue();
+  assert.equal(await page.evaluate(()=>window.testReport),undefined);
+  await button("复制周报").click();
+  assert.equal(await page.evaluate(()=>window.testReport),expected);
+  assert.doesNotMatch(expected,/CZ321/);
+});
+
+test("explorer releases focus to quick capture and failed quit protection", async t => {
+  const page = await openDesktop(t, "{}", false, setupIpc);
+  const launch = page.getByRole("button",{name:"搜索与周览",exact:true});
+  const panel = page.getByRole("dialog",{name:"搜索与周览"});
+  await launch.click();
+  await panel.waitFor();
+  await page.evaluate(() => window.testIpc.shortcut("quickCapture"));
+  await page.getByRole("dialog",{name:"快速记录"}).waitFor();
+  assert.equal(await panel.count(),0);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { window.testIpc.fail = true; });
+  await page.getByLabel("便签正文").fill("保留草稿");
+  await launch.click();
+  await panel.waitFor();
+  await page.evaluate(() => window.testIpc.quit());
+  await page.getByRole("alertdialog").waitFor();
+  assert.equal(await panel.count(),0);
+  await page.getByRole("button",{name:"继续编辑"}).click();
+  assert.equal(await page.getByLabel("便签正文").inputValue(),"保留草稿");
+});
+
+test("explorer refreshes the current week on Monday after sleep",async t=>{
+  const {page,panel,button}=await openExplorer(t);
+  await button("周览").click();
+  await button("2027-01-03").click();
+  await page.clock.setSystemTime(new Date("2027-01-04T07:30:00+08:00"));
+  await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+  await panel.getByText("2027-01-04 至 2027-01-10").waitFor();
+  await panel.getByRole("heading",{name:"旅行出发"}).waitFor();
+  assert.equal(await button("2027-01-04").getAttribute("aria-current"),"date");
+});

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { loadStoreData, restoreStoreBackup, saveStoreData } from "../lib/desktopBridge";
 import {
   computeNextRepeatDate,
+  parseDateKey,
   isValidTimeHHMM,
 } from "../lib/smartTodoUtils";
 import { formatLocalDateKey } from "../lib/smartTodoParser";
@@ -348,6 +349,15 @@ function offsetDateKey(daysFromToday: number): string {
   const d = new Date();
   d.setDate(d.getDate() + daysFromToday);
   return formatDateKey(d);
+}
+
+// Moving an occurrence should not redefine the whole recurrence.
+function moveOccurrence(todo: TodoItem, date: string): TodoItem {
+  const prior = todo.dueDate && parseDateKey(todo.dueDate);
+  const next = { ...todo, dueDate: date, lastRemindedKey: null };
+  if (prior && todo.repeat === "monthly") next.repeatMonthDay ??= prior.getDate();
+  if (prior && todo.repeat === "weekly") next.repeatWeekday ??= prior.getDay();
+  return next;
 }
 
 function isDateKey(value: unknown): value is string {
@@ -1081,6 +1091,7 @@ interface JournalStore extends JournalStoreData {
   toggleSubtask: (todoId: string, subtaskId: string) => void;
   deleteSubtask: (todoId: string, subtaskId: string) => void;
   reorderTodos: (dragId: string, targetId: string, orderedIds: string[]) => void;
+  moveTodoToDay: (id: string, date: string) => void;
   postponeOverdueTodos: (todayKey: string, silent?: boolean) => number;
   markTodosReminded: (keys: ReadonlyMap<string, string>) => void;
   updateTodoSettings: (patch: Partial<TodoSettings>) => void;
@@ -1862,6 +1873,16 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       scheduleSave();
     },
 
+    moveTodoToDay: (id, date) => {
+      const target = get().todos.find((item) => item.id === id);
+      if (!target || target.done || target.dueDate === date || !parseDateKey(date)) return;
+      pushUndo("调整待办日期");
+      set((state) => ({
+        todos: state.todos.map((item) => item.id === id ? moveOccurrence(item, date) : item),
+      }));
+      scheduleSave();
+    },
+
     postponeOverdueTodos: (todayKey, silent = false) => {
       const overdueCount = get().todos.filter(
         (item) => !item.done && item.dueDate && item.dueDate < todayKey,
@@ -1873,7 +1894,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       set((state) => ({
         todos: state.todos.map((item) =>
           !item.done && item.dueDate && item.dueDate < todayKey
-            ? { ...item, dueDate: todayKey, lastRemindedKey: null }
+            ? moveOccurrence(item, todayKey)
             : item,
         ),
       }));

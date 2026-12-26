@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { version } from "../../package.json";
 import { motion } from "framer-motion";
 import {
   BookOpen,
@@ -12,6 +13,7 @@ import {
   PauseCircle,
   Plus,
   Redo2,
+  Search,
   Settings,
   Sparkles,
   Undo2,
@@ -20,7 +22,7 @@ import {
 import { useDesktopStore } from "../stores/desktopStore";
 import { useJournalStore } from "../stores/journalStore";
 
-export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
+export const ModeIndicatorBar = memo(function ModeIndicatorBar({ openJournal }: { openJournal: () => void }) {
   const clickThrough = useDesktopStore((state) => state.clickThrough);
   const layoutLocked = useDesktopStore((state) => state.layoutLocked);
   const particlesEnabled = useDesktopStore((state) => state.particlesEnabled);
@@ -79,24 +81,24 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
       initial={{ opacity: 0, y: -12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: "easeOut" }}
-      className="fixed top-4 right-4 z-30 w-[calc(65%-32px)] cozy-paper-pill px-4 py-2 flex flex-col gap-1"
+      className="fixed top-4 right-4 z-30 w-[calc(65%-32px)] cozy-paper-pill px-2 2xl:px-4 py-2 flex flex-col gap-1"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Brand */}
         <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-xl bg-cozy-sakura/80 border border-cozy-border flex items-center justify-center shadow-journal-sm">
+          <div className="hidden xl:flex w-7 h-7 rounded-xl bg-cozy-sakura/80 border border-cozy-border items-center justify-center shadow-journal-sm">
             <Sparkles className="w-4 h-4 text-cozy-coral" strokeWidth={2.2} />
           </div>
           <div className="leading-tight">
             <h1 className="font-display text-sm font-semibold text-cozy-cocoa tracking-wide flex items-center gap-1.5">
               CozyDesk
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-cozy-beige text-cozy-latte border border-cozy-border">
-                v0.7
+                v{version}
               </span>
             </h1>
             <p
               title={lastActionText}
-              className={`text-[10px] text-cozy-latte truncate ${
+              className={`text-[10px] text-cozy-latte truncate max-2xl:!max-w-[115px] ${
                 clickThrough ? "max-w-[280px]" : "max-w-[200px]"
               }`}
             >
@@ -106,9 +108,9 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
         </div>
 
         {/* Status pills */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium">
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium max-xl:flex-col max-xl:gap-0.5">
           <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${clickThrough ? "" : "max-xl:hidden"} ${
               clickThrough
                 ? "bg-cozy-sky/15 border-cozy-sky/40 text-cozy-sky"
                 : "bg-cozy-sakura/55 border-cozy-peach/45 text-cozy-cocoa"
@@ -119,7 +121,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
             ) : (
               <Eye className="w-3 h-3 text-cozy-peach" />
             )}
-            {clickThrough ? "穿透中 · 右键状态栏图标关闭" : "交互"}
+            {clickThrough ? <>穿透中<span className="hidden xl:inline"> · 右键状态栏图标关闭</span><span className="xl:hidden">右键托盘关闭</span></> : "交互"}
           </span>
 
           {showFullscreenSleepPill && (
@@ -164,7 +166,18 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
         </div>
 
         {/* Action buttons */}
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1 max-2xl:[&>button]:px-1.5">
+          <button
+            type="button"
+            onClick={openJournal}
+            aria-label="搜索与周览"
+            aria-keyshortcuts="Control+K"
+            title="搜索与周览 (Ctrl+K)"
+            className="inline-flex items-center gap-1 rounded-xl border border-cozy-border bg-cozy-paper px-2 py-1 text-[11px] font-semibold text-cozy-cocoa hover:bg-cozy-sakura/55"
+          >
+            <Search className="w-3 h-3" />
+            搜索与周览
+          </button>
           <button
             type="button"
             disabled={!canUndo}
@@ -212,33 +225,35 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-cozy-paper hover:bg-cozy-sky/12 text-cozy-cocoa border border-cozy-border transition-colors"
           >
             <BookOpen className="w-3 h-3 text-cozy-sky" />
-            使用教程
+            <span className="max-2xl:sr-only">使用教程</span>
           </button>
 
           <button
             type="button"
+            title="壁纸与设置"
             onClick={() => setSettingsOpen(true)}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-cozy-paper hover:bg-cozy-sakura/55 text-cozy-cocoa border border-cozy-border transition-colors"
           >
             <Settings className="w-3 h-3 text-cozy-peach" />
-            壁纸与设置
+            <span className="max-xl:sr-only">壁纸与设置</span>
           </button>
 
           <button
             type="button"
             disabled={isSyncing}
+            title={layoutLocked ? "解锁排版" : "锁定排版"}
             onClick={() => void toggleLayoutLocked(!layoutLocked)}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-cozy-beige hover:bg-cozy-sakura/70 text-cozy-cocoa border border-cozy-border transition-colors disabled:opacity-60"
           >
             {layoutLocked ? (
               <>
                 <Unlock className="w-3 h-3" />
-                解锁排版
+                <span className="max-2xl:sr-only">解锁排版</span>
               </>
             ) : (
               <>
                 <Lock className="w-3 h-3" />
-                锁定排版
+                <span className="max-2xl:sr-only">锁定排版</span>
               </>
             )}
           </button>
@@ -253,12 +268,12 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
             {clickThrough ? (
               <>
                 <Eye className="w-3 h-3" />
-                关穿透
+                <span className="max-xl:sr-only">关穿透</span>
               </>
             ) : (
               <>
                 <EyeOff className="w-3 h-3" />
-                开穿透
+                <span className="max-xl:sr-only">开穿透</span>
               </>
             )}
           </button>
