@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   BookOpen,
   Check,
-  Download,
   Film,
   ImagePlus,
   LayoutGrid,
@@ -12,12 +11,14 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Type,
-  Upload,
   X,
 } from "lucide-react";
+import { DataSafetyPanel } from "./DataSafetyPanel";
+import { ShortcutSettingsPanel } from "./ShortcutSettingsPanel";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
 import {
   exportStoreBackup,
@@ -506,12 +507,13 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* Top-level Settings Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-cozy-beige p-1 border border-cozy-border shrink-0">
+        <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-cozy-beige p-1 border border-cozy-border shrink-0">
           {(
             [
               { id: "wallpaper", label: "壁纸与动效", icon: Palette },
               { id: "typography", label: "字体与配色", icon: Type },
               { id: "system", label: "组件与系统", icon: SlidersHorizontal },
+              { id: "safety", label: "数据安全", icon: ShieldCheck },
             ] as ReadonlyArray<{
               id: SettingsTabId;
               label: string;
@@ -552,6 +554,17 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
 
         {settingsTab === "typography" && (
           <TypographySettingsPanel focusModule={settingsFocusModule} />
+        )}
+
+        {settingsTab === "safety" && (
+          <DataSafetyPanel
+            busy={busy}
+            onFeedback={setFeedback}
+            onPreview={setPreview}
+            onExport={() => void handleExportBackup()}
+            onImport={() => void handleImportBackup(false)}
+            onUndoImport={() => void handleImportBackup(true)}
+          />
         )}
 
         {settingsTab === "wallpaper" && (
@@ -958,11 +971,11 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
               </div>
             </section>
 
-            {/* Section 4: System Autostart & JSON Backup */}
+            {/* Section 4: System Autostart */}
             <section className="space-y-2 border-t border-cozy-border/70 pt-3">
               <h3 className="text-xs font-semibold text-cozy-cocoa inline-flex items-center gap-1.5">
                 <Power className="w-3.5 h-3.5 text-cozy-coral" />
-                系统与数据备份
+                系统启动与教程
               </h3>
 
               <div className="rounded-xl bg-cozy-beige/45 border border-cozy-border p-3 flex flex-wrap items-center justify-between gap-2">
@@ -980,45 +993,18 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                   {autostart ? "开机自动启动：已开启" : "开机自动启动：已关闭"}
                 </button>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setGuideOpen(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cozy-paper hover:bg-cozy-sky/12 border border-cozy-border text-[11px] font-medium text-cozy-cocoa"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 text-cozy-sky" />
-                    使用教程
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleExportBackup()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cozy-paper hover:bg-cozy-sakura/45 border border-cozy-border text-[11px] font-medium text-cozy-cocoa disabled:opacity-55"
-                  >
-                    <Download className="w-3.5 h-3.5 text-cozy-sky" />
-                    导出 JSON 备份
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || !isTauri}
-                    onClick={() => void handleImportBackup()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cozy-paper hover:bg-cozy-sakura/45 border border-cozy-border text-[11px] font-medium text-cozy-cocoa disabled:bg-cozy-beige disabled:text-cozy-latte"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-cozy-peach" />
-                    导入 JSON 恢复
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || !isTauri}
-                    onClick={() => void handleImportBackup(true)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-cozy-border bg-cozy-paper px-2.5 py-1.5 text-[11px] text-cozy-cocoa hover:bg-cozy-sakura/45 disabled:opacity-55"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    恢复导入前的数据
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setGuideOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cozy-paper hover:bg-cozy-sky/12 border border-cozy-border text-[11px] font-medium text-cozy-cocoa"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-cozy-sky" />
+                  使用教程
+                </button>
               </div>
             </section>
+
+            <ShortcutSettingsPanel onFeedback={setFeedback} />
           </>
         )}
         <dialog

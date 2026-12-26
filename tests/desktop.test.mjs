@@ -170,7 +170,9 @@ async function setupIpc(page) {
     });
     const ipc = window.testIpc = {
       saved: fixture("原文"), calls: [], fail: false, hold: false,
+      importData: null,
       quit: () => callbacks.get(listeners.get("prepare-quit"))({ payload: null }),
+      shortcut: (action) => callbacks.get(listeners.get("shortcut-action"))({ payload: action }),
     };
     window.__TAURI_INTERNALS__ = {
       transformCallback(fn) {
@@ -184,7 +186,26 @@ async function setupIpc(page) {
             listeners.set(args.event, args.handler);
             return args.handler;
           case "get_desktop_state":
-            return { layoutLocked: true, clickThrough: false, particlesEnabled: false, wallpaperBehindIcons: true };
+            return {
+              layoutLocked: true,
+              clickThrough: false,
+              particlesEnabled: false,
+              wallpaperBehindIcons: true,
+              widgetsHidden: false,
+            };
+          case "set_widgets_hidden":
+            return {
+              layoutLocked: true,
+              clickThrough: false,
+              particlesEnabled: false,
+              wallpaperBehindIcons: true,
+              widgetsHidden: Boolean(args?.hidden),
+            };
+          case "list_history_backups":
+          case "create_history_backup":
+            return [];
+          case "apply_global_shortcuts":
+            return { registered: [], conflicts: [] };
           case "get_fullscreen_state":
           case "get_autostart_enabled": return false;
           case "list_builtin_wallpapers": return [];
@@ -197,7 +218,8 @@ async function setupIpc(page) {
             ipc.calls.push(ipc.saved.memos[0].content);
             return;
           case "finish_quit": ipc.calls.push(args.saved ? "quit" : "discard"); return;
-          case "import_store_backup": return args.undo ? ipc.undo : fixture("恢复的便签");
+          case "import_store_backup":
+            return args.undo ? ipc.undo : (ipc.importData ?? fixture("恢复的便签"));
           case "restore_store_backup":
             ipc.undo = ipc.saved;
             ipc.saved = args.data;
@@ -245,7 +267,7 @@ test("backup preview cancels without writing, then restores and undoes", async (
   const page = await openDesktop(t, "{}", false, setupIpc);
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
   await click("壁纸与设置");
-  await click("组件与系统");
+  await click("数据安全");
   await click("导入 JSON 恢复");
   await page.getByRole("dialog", { name: "确认恢复手账" }).waitFor();
   await click("取消");
@@ -289,11 +311,143 @@ test("an unsuccessful restore leaves the active journal untouched", async (t) =>
   });
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
   await click("壁纸与设置");
-  await click("组件与系统");
+  await click("数据安全");
   await click("导入 JSON 恢复");
   await click("确认替换");
   await page.getByText(/恢复点无法写入/).waitFor();
   await click("关闭设置");
   assert.equal(await page.getByLabel("便签正文").inputValue(), "原文");
   assert.deepEqual(await page.evaluate(() => window.testIpc.calls), []);
+});
+
+test("undo and redo restore deleted todo via Ctrl+Z and Ctrl+Shift+Z", async (t) => {
+  const todos = [{ id: "u1", text: "可撤销任务", category: "today", done: false, createdAt: 1 }];
+  const page = await openDesktop(t, JSON.stringify({ todos }));
+  await page.getByTitle("可撤销任务", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "删除 可撤销任务", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[title="可撤销任务"]'));
+  // Click outside native inputs so global Undo/Redo shortcut fires.
+  await page.getByRole("heading", { name: /CozyDesk/ }).click();
+  await page.keyboard.press("Control+z");
+  await page.getByTitle("可撤销任务", { exact: true }).waitFor();
+  await page.keyboard.press("Control+Shift+z");
+  await page.waitForFunction(() => !document.querySelector('[title="可撤销任务"]'));
+  await page.getByRole("button", { name: "撤销", exact: true }).click();
+  await page.getByTitle("可撤销任务", { exact: true }).waitFor();
+});
+
+test("soft-deleted todo moves to trash, restores cleanly, and expired trash prunes on load", async (t) => {
+  const now = Date.now();
+  const expiredAt = now - 31 * 86_400_000;
+  const initial = {
+    todos: [{ id: "t1", text: "误删测试项", category: "today", done: false, createdAt: now }],
+    trash: [
+      {
+        id: "old-1",
+        kind: "todo",
+        title: "已过期回收项",
+        deletedAt: expiredAt,
+        payload: { id: "t-old", text: "已过期回收项", category: "today", done: false, createdAt: expiredAt },
+      },
+    ],
+  };
+  const page = await openDesktop(t, JSON.stringify(initial));
+  await page.getByTitle("误删测试项", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "删除 误删测试项", exact: true }).click();
+  await page.getByRole("button", { name: "壁纸与设置", exact: true }).click();
+  await page.getByRole("button", { name: "数据安全", exact: true }).click();
+  await page.getByText("误删测试项", { exact: true }).waitFor();
+  assert.equal(await page.getByText("已过期回收项", { exact: true }).count(), 0);
+  await page.getByRole("button", { name: "恢复", exact: true }).click();
+  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+  await page.getByTitle("误删测试项", { exact: true }).waitFor();
+});
+
+test("quick capture modal creates todo and memo", async (t) => {
+  const page = await openDesktop(t, "{}");
+  await page.getByRole("button", { name: "速记", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "快速记录" });
+  await dialog.waitFor();
+  const todoInput = dialog.getByPlaceholder("输入想做的事情，回车立即记录...");
+  await todoInput.fill("速记买牛奶");
+  await todoInput.press("Enter");
+  await page.getByTitle("速记买牛奶", { exact: true }).waitFor();
+
+  await page.getByRole("button", { name: "速记", exact: true }).click();
+  await dialog.getByRole("button", { name: "便签", exact: true }).click();
+  await dialog.getByPlaceholder("便签标题（可选）").fill("灵感卡片");
+  await dialog.getByRole("button", { name: "新建便签", exact: true }).click();
+  await page.waitForFunction((key) =>
+    JSON.parse(localStorage.getItem(key)).memos?.some((m) => m.title === "灵感卡片"), key);
+});
+
+test("privacy mode hides all widgets and restores via floating pill", async (t) => {
+  const page = await openDesktop(t, "{}", false, setupIpc);
+  await page.getByLabel("上一月").waitFor();
+  await page.getByTitle(/隐私模式/).click();
+  await page.getByRole("button", { name: "显示手账组件", exact: true }).waitFor();
+  assert.equal(await page.getByLabel("上一月").count(), 0);
+  await page.getByRole("button", { name: "显示手账组件", exact: true }).click();
+  await page.getByLabel("上一月").waitFor();
+});
+
+test("shortcut settings render all six bindings and reset cleanly", async (t) => {
+  const page = await openDesktop(t, "{}", false, setupIpc);
+  await page.getByRole("button", { name: "壁纸与设置", exact: true }).click();
+  await page.getByRole("button", { name: "组件与系统", exact: true }).click();
+  for (const label of [
+    "快速记录弹窗",
+    "快捷新建便签",
+    "快捷添加待办",
+    "开始/暂停番茄钟",
+    "隐私隐藏/显示全部组件",
+    "切换鼠标穿透",
+  ]) {
+    await page.getByText(label, { exact: true }).waitFor();
+  }
+  await page.getByRole("button", { name: "恢复默认", exact: true }).click();
+});
+
+test("hidden pomodoro starts immediately on first toggleFocus shortcut and toggles pause", async (t) => {
+  const page = await openDesktop(t, "{}", false, setupIpc);
+  await page.getByLabel("上一月").waitFor();
+  assert.equal(await page.getByText("正在温热专注中...").count(), 0);
+  await page.evaluate(() => window.testIpc.shortcut("toggleFocus"));
+  await page.getByText("正在温热专注中...").waitFor();
+  await page.evaluate(() => window.testIpc.shortcut("toggleFocus"));
+  await page.getByText("点击开始泡一杯热可可").waitFor();
+});
+
+test("restoring backup preserves local mirror directory and shortcuts", async (t) => {
+  const page = await openDesktop(t, "{}", false, async (page) => {
+    await setupIpc(page);
+    await page.addInitScript(() => {
+      window.testIpc.saved.backupConfig = { customDir: "C:\\UserChosen\\Backup" };
+      window.testIpc.saved.shortcuts = { enabled: false, bindings: {} };
+      window.testIpc.importData = {
+        version: 1,
+        todos: [],
+        plans: [],
+        calendarCheckIns: {},
+        activeMemoId: "m",
+        memos: [{ id: "m", title: "便签", content: "外部备份", theme: "cream", updatedAt: 1 }],
+        backupConfig: { customDir: "C:\\Untrusted\\Mirror" },
+        shortcuts: { enabled: true, bindings: { quickCapture: "Ctrl+Alt+K" } },
+      };
+    });
+  });
+  const click = (name) => page.getByRole("button", { name, exact: true }).click();
+  await click("壁纸与设置");
+  await click("数据安全");
+  await click("导入 JSON 恢复");
+  await click("确认替换");
+  await page.waitForFunction(() => window.testIpc.saved.memos[0].content === "外部备份");
+  assert.equal(
+    await page.evaluate(() => window.testIpc.saved.backupConfig?.customDir),
+    "C:\\UserChosen\\Backup",
+  );
+  assert.equal(
+    await page.evaluate(() => window.testIpc.saved.shortcuts?.enabled),
+    false,
+  );
 });

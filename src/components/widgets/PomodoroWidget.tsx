@@ -26,6 +26,10 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
   const isFullscreenPaused = useDesktopStore(
     (state) => state.isFullscreenPaused,
   );
+  const focusToggleSeq = useDesktopStore((state) => state.focusToggleSeq);
+  const consumeFocusToggle = useDesktopStore(
+    (state) => state.consumeFocusToggle,
+  );
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
   const pomodoro = useJournalStore((state) => state.pomodoro);
   const pauseOnFullscreen = useJournalStore(
@@ -46,6 +50,8 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
   const endAtRef = useRef<number | null>(null);
   const remainingRef = useRef(remainingSeconds);
   remainingRef.current = remainingSeconds;
+  const isRunningRef = useRef(isRunning);
+  isRunningRef.current = isRunning;
 
   const totalDuration =
     (phase === "focus" ? pomodoro.focusMinutes : pomodoro.breakMinutes) * 60;
@@ -129,6 +135,26 @@ export const PomodoroWidget = memo(function PomodoroWidget() {
     incrementPomodoroSessions,
     recordInteraction,
   ]);
+
+  // React to global shortcut Ctrl+Alt+F toggling focus timer start/pause,
+  // including the first press when Pomodoro was hidden and mounts lazily.
+  useEffect(() => {
+    if (!consumeFocusToggle()) return;
+    setStatusTip(null);
+    if (isRunningRef.current) {
+      if (endAtRef.current !== null) {
+        const leftMs = Math.max(0, endAtRef.current - Date.now());
+        setRemainingSeconds(Math.ceil(leftMs / 1000));
+      }
+      endAtRef.current = null;
+      setIsRunning(false);
+      recordInteraction("番茄钟：快捷键暂停计时");
+    } else {
+      endAtRef.current = Date.now() + remainingRef.current * 1000;
+      setIsRunning(true);
+      recordInteraction("番茄钟：快捷键开始计时");
+    }
+  }, [focusToggleSeq, consumeFocusToggle, recordInteraction]);
 
   const handleToggleRun = () => {
     setStatusTip(null);

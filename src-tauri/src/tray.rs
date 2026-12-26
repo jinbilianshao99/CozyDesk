@@ -6,7 +6,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::error::DesktopError;
 use crate::state::{
     AppState, DesktopModeState, EVENT_OPEN_GUIDE, EVENT_OPEN_SETTINGS, MAIN_WINDOW_LABEL,
-    apply_click_through, apply_layout_locked, apply_particles_enabled, reapply_desktop_layers,
+    apply_click_through, apply_layout_locked, apply_particles_enabled, apply_widgets_hidden,
+    reapply_desktop_layers,
 };
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ pub fn request_quit(app: &AppHandle) {
 const MENU_ID_TOGGLE_LOCK: &str = "toggle_lock";
 const MENU_ID_TOGGLE_CLICK_THROUGH: &str = "toggle_click_through";
 const MENU_ID_TOGGLE_PARTICLES: &str = "toggle_particles";
+const MENU_ID_TOGGLE_HIDE_WIDGETS: &str = "toggle_hide_widgets";
 const MENU_ID_OPEN_SETTINGS: &str = "open_settings";
 const MENU_ID_OPEN_GUIDE: &str = "open_guide";
 const MENU_ID_REAPPLY_BOTTOM: &str = "reapply_bottom";
@@ -42,6 +44,7 @@ pub struct TrayMenuHandles {
     toggle_lock: MenuItem<tauri::Wry>,
     toggle_click_through: MenuItem<tauri::Wry>,
     toggle_particles: MenuItem<tauri::Wry>,
+    toggle_hide_widgets: MenuItem<tauri::Wry>,
 }
 
 impl TrayMenuHandles {
@@ -61,8 +64,13 @@ impl TrayMenuHandles {
         } else {
             "开启氛围粒子动效"
         };
+        let hide_label = if state.widgets_hidden {
+            "显示所有组件"
+        } else {
+            "隐藏所有组件（隐私模式）"
+        };
         let tooltip = format!(
-            "CozyDesk 暖系手账桌面 | {} | {} | {}",
+            "CozyDesk 暖系手账桌面 | {} | {} | {} | {}",
             if state.layout_locked {
                 "已锁定"
             } else {
@@ -77,6 +85,11 @@ impl TrayMenuHandles {
                 "动效开"
             } else {
                 "动效关"
+            },
+            if state.widgets_hidden {
+                "隐私隐藏"
+            } else {
+                "正常显示"
             }
         );
 
@@ -88,6 +101,9 @@ impl TrayMenuHandles {
             .map_err(|err| DesktopError::Tray(err.to_string()))?;
         self.toggle_particles
             .set_text(particles_label)
+            .map_err(|err| DesktopError::Tray(err.to_string()))?;
+        self.toggle_hide_widgets
+            .set_text(hide_label)
             .map_err(|err| DesktopError::Tray(err.to_string()))?;
         self.tray
             .set_tooltip(Some(tooltip))
@@ -113,6 +129,11 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
     } else {
         "开启氛围粒子动效"
     };
+    let hide_text = if initial_state.widgets_hidden {
+        "显示所有组件"
+    } else {
+        "隐藏所有组件（隐私模式）"
+    };
 
     let toggle_lock = MenuItem::with_id(app, MENU_ID_TOGGLE_LOCK, lock_text, true, None::<&str>)?;
     let toggle_click_through = MenuItem::with_id(
@@ -126,6 +147,13 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
         app,
         MENU_ID_TOGGLE_PARTICLES,
         particles_text,
+        true,
+        None::<&str>,
+    )?;
+    let toggle_hide_widgets = MenuItem::with_id(
+        app,
+        MENU_ID_TOGGLE_HIDE_WIDGETS,
+        hide_text,
         true,
         None::<&str>,
     )?;
@@ -160,6 +188,7 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
             &toggle_lock,
             &toggle_click_through,
             &toggle_particles,
+            &toggle_hide_widgets,
             &sep_mid,
             &open_settings,
             &open_guide,
@@ -189,6 +218,7 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
         toggle_lock,
         toggle_click_through,
         toggle_particles,
+        toggle_hide_widgets,
     };
     handles.sync_labels(initial_state)?;
 
@@ -227,6 +257,16 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
                 .unwrap_or(true);
             if let Err(err) = apply_particles_enabled(app, next_enabled) {
                 tracing::error!(%err, "failed to toggle particles from tray");
+            }
+        }
+        MENU_ID_TOGGLE_HIDE_WIDGETS => {
+            let next_hidden = app
+                .state::<AppState>()
+                .snapshot()
+                .map(|s| !s.widgets_hidden)
+                .unwrap_or(false);
+            if let Err(err) = apply_widgets_hidden(app, next_hidden) {
+                tracing::error!(%err, "failed to toggle widgets hidden from tray");
             }
         }
         MENU_ID_OPEN_SETTINGS => {

@@ -114,6 +114,8 @@ pub struct DesktopModeState {
     pub layout_locked: bool,
     pub particles_enabled: bool,
     pub wallpaper_behind_icons: bool,
+    #[serde(default)]
+    pub widgets_hidden: bool,
 }
 
 impl Default for DesktopModeState {
@@ -123,6 +125,7 @@ impl Default for DesktopModeState {
             layout_locked: true,
             particles_enabled: true,
             wallpaper_behind_icons: false,
+            widgets_hidden: false,
         }
     }
 }
@@ -447,6 +450,25 @@ pub fn apply_particles_enabled(
     Ok(snapshot)
 }
 
+/// Temporarily hides or shows all journal widgets (screen-sharing / privacy mode).
+pub fn apply_widgets_hidden(
+    app: &AppHandle,
+    hidden: bool,
+) -> Result<DesktopModeState, DesktopError> {
+    let state = app.state::<AppState>();
+    let snapshot = state.update_modes(|modes| {
+        modes.widgets_hidden = hidden;
+    })?;
+
+    if let Err(err) = state.sync_tray(snapshot) {
+        tracing::warn!(%err, "failed to sync tray labels after widgets-hidden update");
+    }
+
+    app.emit(EVENT_DESKTOP_STATE_CHANGED, snapshot)?;
+    tracing::info!(widgets_hidden = hidden, "widgets visibility toggled");
+    Ok(snapshot)
+}
+
 /// Stores the latest wallpaper settings, forwards them to the `wallpaper` window,
 /// and toggles native `wallpaper` window visibility for `"transparent"` mode.
 pub fn apply_wallpaper_state(app: &AppHandle, wallpaper: Value) -> Result<(), DesktopError> {
@@ -700,6 +722,7 @@ mod tests {
         assert!(state.layout_locked);
         assert!(state.particles_enabled);
         assert!(!state.wallpaper_behind_icons);
+        assert!(!state.widgets_hidden);
     }
 
     #[test]
@@ -709,12 +732,14 @@ mod tests {
             layout_locked: false,
             particles_enabled: false,
             wallpaper_behind_icons: true,
+            widgets_hidden: true,
         };
         let json = serde_json::to_string(&state).unwrap();
         assert!(json.contains("\"clickThrough\":true"));
         assert!(json.contains("\"layoutLocked\":false"));
         assert!(json.contains("\"particlesEnabled\":false"));
         assert!(json.contains("\"wallpaperBehindIcons\":true"));
+        assert!(json.contains("\"widgetsHidden\":true"));
     }
 
     #[test]
@@ -748,6 +773,7 @@ mod tests {
             layout_locked: true,
             particles_enabled: true,
             wallpaper_behind_icons: true,
+            widgets_hidden: false,
         };
 
         // Cursor over empty left desktop area -> pass through to desktop icons.

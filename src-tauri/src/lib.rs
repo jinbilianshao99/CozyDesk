@@ -1,6 +1,7 @@
 mod backup;
 mod commands;
 mod error;
+mod shortcuts;
 mod state;
 mod storage;
 mod tray;
@@ -48,6 +49,7 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec![]),
         ))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
         .manage(storage::RecoveryNotice::default())
@@ -72,25 +74,27 @@ pub fn run() {
 
             // Pre-load initial wallpaper settings so the wallpaper window mounts with the
             // right visibility and avoids flashing opaque cream over native transparent mode.
-            let initial_is_transparent = match storage::load_store(app.handle()) {
-                Ok(Some(store)) => {
-                    let app_state = app.state::<AppState>();
-                    let transparent = if let Some(wp) = store.get("wallpaper").cloned() {
-                        let transparent = state::is_wallpaper_mode_transparent(Some(&wp));
-                        app_state.set_wallpaper_state(wp)?;
-                        transparent
-                    } else {
-                        false
-                    };
-                    app_state.set_initial_store_cache(store)?;
-                    transparent
-                }
-                Ok(None) => false,
-                Err(err) => {
-                    tracing::warn!(%err, "initial store read failed; main window will retry");
-                    false
-                }
-            };
+            let (initial_is_transparent, initial_shortcuts) =
+                match storage::load_store(app.handle()) {
+                    Ok(Some(store)) => {
+                        let app_state = app.state::<AppState>();
+                        let transparent = if let Some(wp) = store.get("wallpaper").cloned() {
+                            let transparent = state::is_wallpaper_mode_transparent(Some(&wp));
+                            app_state.set_wallpaper_state(wp)?;
+                            transparent
+                        } else {
+                            false
+                        };
+                        let shortcut_cfg = shortcuts::config_from_store(Some(&store));
+                        app_state.set_initial_store_cache(store)?;
+                        (transparent, shortcut_cfg)
+                    }
+                    Ok(None) => (false, shortcuts::ShortcutConfig::default()),
+                    Err(err) => {
+                        tracing::warn!(%err, "initial store read failed; main window will retry");
+                        (false, shortcuts::ShortcutConfig::default())
+                    }
+                };
 
             // CRITICAL ORDER: embed `wallpaper` beneath SHELLDLL_DefView FIRST (sending 0x052C
             // can relocate SHELLDLL_DefView), then attach `main` to the desktop owner layer.
@@ -133,12 +137,16 @@ pub fn run() {
 
             state::spawn_fullscreen_watcher(app.handle().clone());
             state::spawn_cursor_passthrough_watcher(app.handle().clone());
+            if let Err(err) = shortcuts::apply_shortcuts(app.handle(), &initial_shortcuts) {
+                tracing::warn!(%err, "failed to register initial global shortcuts");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::set_click_through,
             commands::set_layout_locked,
             commands::set_particles_enabled,
+            commands::set_widgets_hidden,
             commands::get_desktop_state,
             commands::get_fullscreen_state,
             commands::get_wallpaper_state,
@@ -158,6 +166,11 @@ pub fn run() {
             commands::export_store_backup,
             commands::import_store_backup,
             commands::restore_store_backup,
+            commands::list_history_backups,
+            commands::create_history_backup,
+            commands::preview_history_backup,
+            commands::pick_backup_folder,
+            commands::apply_global_shortcuts,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

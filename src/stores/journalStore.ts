@@ -116,6 +116,49 @@ export interface CountdownItem {
   color: PlanDotColor;
 }
 
+export type TrashKind = "todo" | "memo" | "plan" | "countdown";
+
+export interface TrashItem {
+  id: string;
+  kind: TrashKind;
+  title: string;
+  deletedAt: number;
+  payload: TodoItem | MemoNote | PlanItem | CountdownItem;
+}
+
+export interface BackupConfig {
+  customDir: string | null;
+}
+
+export type ShortcutActionId =
+  | "quickCapture"
+  | "newMemo"
+  | "newTodo"
+  | "toggleFocus"
+  | "toggleHideWidgets"
+  | "toggleClickThrough";
+
+export interface ShortcutSettings {
+  enabled: boolean;
+  bindings: Record<ShortcutActionId, string>;
+}
+
+export const DEFAULT_SHORTCUT_SETTINGS: ShortcutSettings = {
+  enabled: true,
+  bindings: {
+    quickCapture: "Alt+Space",
+    newMemo: "Ctrl+Alt+N",
+    newTodo: "Ctrl+Alt+T",
+    toggleFocus: "Ctrl+Alt+F",
+    toggleHideWidgets: "Ctrl+Alt+H",
+    toggleClickThrough: "Ctrl+Alt+L",
+  },
+};
+
+export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_UNDO_STEPS = 40;
+const COALESCE_WINDOW_MS = 1200;
+
 export interface JournalStoreData {
   version: 1;
   calendarCheckIns: Record<string, CalendarCheckIn>;
@@ -130,6 +173,9 @@ export interface JournalStoreData {
   countdowns: CountdownItem[];
   typography: TypographySettings;
   onboardingCompleted: boolean;
+  trash: TrashItem[];
+  backupConfig: BackupConfig;
+  shortcuts: ShortcutSettings;
 }
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";
@@ -422,6 +468,12 @@ export function createDefaultData(): JournalStoreData {
     countdowns: createDefaultCountdowns(),
     typography: createDefaultTypographySettings(),
     onboardingCompleted: false,
+    trash: [],
+    backupConfig: { customDir: null },
+    shortcuts: {
+      enabled: DEFAULT_SHORTCUT_SETTINGS.enabled,
+      bindings: { ...DEFAULT_SHORTCUT_SETTINGS.bindings },
+    },
   };
 }
 
@@ -513,6 +565,74 @@ function normalizeCountdowns(raw: unknown): CountdownItem[] {
           ? (item.color as PlanDotColor)
           : "pink",
     }));
+}
+
+function pruneExpiredTrash(items: TrashItem[], now = Date.now()): TrashItem[] {
+  return items.filter((item) => now - item.deletedAt < TRASH_RETENTION_MS);
+}
+
+function normalizeTrash(raw: unknown): TrashItem[] {
+  if (!Array.isArray(raw)) return [];
+  const validKinds = new Set(["todo", "memo", "plan", "countdown"]);
+  const now = Date.now();
+  const list: TrashItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.id !== "string" ||
+      !obj.id ||
+      typeof obj.kind !== "string" ||
+      !validKinds.has(obj.kind) ||
+      typeof obj.title !== "string" ||
+      typeof obj.deletedAt !== "number" ||
+      !obj.payload ||
+      typeof obj.payload !== "object"
+    ) {
+      continue;
+    }
+    list.push({
+      id: obj.id,
+      kind: obj.kind as TrashKind,
+      title: obj.title,
+      deletedAt: obj.deletedAt,
+      payload: obj.payload as TodoItem | MemoNote | PlanItem | CountdownItem,
+    });
+  }
+  return pruneExpiredTrash(list, now);
+}
+
+function normalizeBackupConfig(raw: unknown): BackupConfig {
+  if (!raw || typeof raw !== "object") return { customDir: null };
+  const obj = raw as Record<string, unknown>;
+  return {
+    customDir:
+      typeof obj.customDir === "string" && obj.customDir.trim().length > 0
+        ? obj.customDir.trim()
+        : null,
+  };
+}
+
+function normalizeShortcuts(raw: unknown): ShortcutSettings {
+  const defaults = DEFAULT_SHORTCUT_SETTINGS;
+  if (!raw || typeof raw !== "object") {
+    return { enabled: defaults.enabled, bindings: { ...defaults.bindings } };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawBindings =
+    obj.bindings && typeof obj.bindings === "object"
+      ? (obj.bindings as Record<string, unknown>)
+      : {};
+  const bindings = { ...defaults.bindings };
+  for (const key of Object.keys(defaults.bindings) as ShortcutActionId[]) {
+    if (typeof rawBindings[key] === "string") {
+      bindings[key] = rawBindings[key].trim();
+    }
+  }
+  return {
+    enabled: typeof obj.enabled === "boolean" ? obj.enabled : defaults.enabled,
+    bindings,
+  };
 }
 
 export function normalizeLoadedData(raw: unknown): JournalStoreData {
@@ -624,8 +744,42 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
       typeof obj.onboardingCompleted === "boolean"
         ? obj.onboardingCompleted
         : true,
+    trash: normalizeTrash(obj.trash),
+    backupConfig: normalizeBackupConfig(obj.backupConfig),
+    shortcuts: normalizeShortcuts(obj.shortcuts),
   };
 }
+
+interface HistorySnapshot {
+  label: string;
+  calendarCheckIns: Record<string, CalendarCheckIn>;
+  plans: PlanItem[];
+  todos: TodoItem[];
+  memos: MemoNote[];
+  activeMemoId: string;
+  layouts: Record<WidgetId, WidgetLayout> | null;
+  countdowns: CountdownItem[];
+  trash: TrashItem[];
+}
+
+function captureSnapshot(state: JournalStore, label: string): HistorySnapshot {
+  return {
+    label,
+    calendarCheckIns: state.calendarCheckIns,
+    plans: state.plans,
+    todos: state.todos,
+    memos: state.memos,
+    activeMemoId: state.activeMemoId,
+    layouts: state.layouts,
+    countdowns: state.countdowns,
+    trash: state.trash,
+  };
+}
+
+let undoStack: HistorySnapshot[] = [];
+let redoStack: HistorySnapshot[] = [];
+let lastCoalesceKey: string | null = null;
+let lastCoalesceAt = 0;
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let hasPendingWrite = false;
@@ -639,11 +793,26 @@ interface JournalStore extends JournalStoreData {
   saveStatus: SaveStatus;
   lastSavedAt: number | null;
   saveError: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel: string | null;
+  redoLabel: string | null;
 
   hydrate: () => Promise<void>;
   flushSave: () => Promise<void>;
   exportCurrentData: () => JournalStoreData;
   applyImportedBackup: (raw: unknown) => Promise<void>;
+  undo: () => void;
+  redo: () => void;
+
+  restoreFromTrash: (trashId: string) => boolean;
+  deleteTrashItem: (trashId: string) => void;
+  emptyTrash: () => void;
+
+  updateBackupConfig: (patch: Partial<BackupConfig>) => void;
+  updateShortcuts: (patch: Partial<ShortcutSettings>) => void;
+  setShortcutBinding: (action: ShortcutActionId, shortcut: string) => void;
+  resetShortcuts: () => void;
 
   upsertCalendarCheckIn: (
     dateKey: string,
@@ -720,6 +889,9 @@ function pickData(state: JournalStore): JournalStoreData {
     countdowns: state.countdowns,
     typography: state.typography,
     onboardingCompleted: state.onboardingCompleted,
+    trash: state.trash,
+    backupConfig: state.backupConfig,
+    shortcuts: state.shortcuts,
   };
 }
 
@@ -795,23 +967,66 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     } while (get().hydrated && get().saveStatus !== "error" && hasPendingWrite);
   };
 
+  const pushUndo = (label: string, coalesceKey?: string) => {
+    if (!get().hydrated) return;
+    const now = Date.now();
+    if (
+      coalesceKey &&
+      lastCoalesceKey === coalesceKey &&
+      now - lastCoalesceAt < COALESCE_WINDOW_MS &&
+      undoStack.length > 0
+    ) {
+      lastCoalesceAt = now;
+      return;
+    }
+    lastCoalesceKey = coalesceKey ?? null;
+    lastCoalesceAt = now;
+    undoStack.push(captureSnapshot(get(), label));
+    if (undoStack.length > MAX_UNDO_STEPS) {
+      undoStack.shift();
+    }
+    redoStack = [];
+    set({
+      canUndo: undoStack.length > 0,
+      canRedo: false,
+      undoLabel: undoStack.at(-1)?.label ?? null,
+      redoLabel: null,
+    });
+  };
+
+  const resetHistory = () => {
+    undoStack = [];
+    redoStack = [];
+    lastCoalesceKey = null;
+    lastCoalesceAt = 0;
+  };
+
   return {
     ...initialDefaults,
     hydrated: false,
     saveStatus: "idle",
     lastSavedAt: null,
     saveError: null,
+    canUndo: false,
+    canRedo: false,
+    undoLabel: null,
+    redoLabel: null,
 
     hydrate: () => {
       if (get().hydrated) return Promise.resolve();
       // React StrictMode can mount twice before the first IPC request finishes.
       hydration ??= loadStoreData<unknown>()
         .then((loaded) => {
+          resetHistory();
           set({
             ...(loaded === null ? createDefaultData() : normalizeLoadedData(loaded)),
             hydrated: true,
             saveStatus: loaded === null ? "idle" : "saved",
             saveError: null,
+            canUndo: false,
+            canRedo: false,
+            undoLabel: null,
+            redoLabel: null,
           });
           if (loaded === null) scheduleSave();
         })
@@ -845,12 +1060,20 @@ export const useJournalStore = create<JournalStore>((set, get) => {
         if (!get().hydrated || get().saveStatus === "error") {
           throw new Error("当前手账尚未保存，已取消恢复");
         }
+        // The backup cannot choose local write destinations or OS hotkeys.
+        normalized.backupConfig = get().backupConfig;
+        normalized.shortcuts = get().shortcuts;
         await restoreStoreBackup(normalized);
+        resetHistory();
         set({
           ...normalized,
           saveStatus: "saved",
           lastSavedAt: Date.now(),
           saveError: null,
+          canUndo: false,
+          canRedo: false,
+          undoLabel: null,
+          redoLabel: null,
         });
       })();
       try {
@@ -860,7 +1083,160 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       }
     },
 
+    undo: () => {
+      const prev = undoStack.pop();
+      if (!prev) return;
+      lastCoalesceKey = null;
+      redoStack.push(captureSnapshot(get(), prev.label));
+      set({
+        calendarCheckIns: prev.calendarCheckIns,
+        plans: prev.plans,
+        todos: prev.todos,
+        memos: prev.memos,
+        activeMemoId: prev.activeMemoId,
+        layouts: prev.layouts,
+        countdowns: prev.countdowns,
+        trash: prev.trash,
+        canUndo: undoStack.length > 0,
+        canRedo: redoStack.length > 0,
+        undoLabel: undoStack.at(-1)?.label ?? null,
+        redoLabel: redoStack.at(-1)?.label ?? null,
+      });
+      scheduleSave();
+    },
+
+    redo: () => {
+      const next = redoStack.pop();
+      if (!next) return;
+      lastCoalesceKey = null;
+      undoStack.push(captureSnapshot(get(), next.label));
+      set({
+        calendarCheckIns: next.calendarCheckIns,
+        plans: next.plans,
+        todos: next.todos,
+        memos: next.memos,
+        activeMemoId: next.activeMemoId,
+        layouts: next.layouts,
+        countdowns: next.countdowns,
+        trash: next.trash,
+        canUndo: undoStack.length > 0,
+        canRedo: redoStack.length > 0,
+        undoLabel: undoStack.at(-1)?.label ?? null,
+        redoLabel: redoStack.at(-1)?.label ?? null,
+      });
+      scheduleSave();
+    },
+
+    restoreFromTrash: (trashId) => {
+      const entry = get().trash.find((item) => item.id === trashId);
+      if (!entry) return false;
+      pushUndo(`恢复「${entry.title}」`);
+      set((state) => {
+        const trash = state.trash.filter((item) => item.id !== trashId);
+        if (entry.kind === "todo") {
+          const payload = entry.payload as TodoItem;
+          if (state.todos.some((t) => t.id === payload.id)) {
+            return { trash };
+          }
+          return { todos: [payload, ...state.todos], trash };
+        }
+        if (entry.kind === "memo") {
+          const payload = entry.payload as MemoNote;
+          if (state.memos.some((m) => m.id === payload.id)) {
+            return { trash };
+          }
+          return {
+            memos: [...state.memos, payload],
+            activeMemoId: payload.id,
+            trash,
+          };
+        }
+        if (entry.kind === "plan") {
+          const payload = entry.payload as PlanItem;
+          if (state.plans.some((p) => p.id === payload.id)) {
+            return { trash };
+          }
+          return { plans: [...state.plans, payload], trash };
+        }
+        const payload = entry.payload as CountdownItem;
+        if (state.countdowns.some((c) => c.id === payload.id)) {
+          return { trash };
+        }
+        return { countdowns: [...state.countdowns, payload], trash };
+      });
+      scheduleSave();
+      return true;
+    },
+
+    deleteTrashItem: (trashId) => {
+      if (!get().trash.some((item) => item.id === trashId)) return;
+      pushUndo("彻底删除回收站记录");
+      set((state) => ({
+        trash: state.trash.filter((item) => item.id !== trashId),
+      }));
+      scheduleSave();
+    },
+
+    emptyTrash: () => {
+      if (get().trash.length === 0) return;
+      pushUndo("清空回收站");
+      set({ trash: [] });
+      scheduleSave();
+    },
+
+    updateBackupConfig: (patch) => {
+      set((state) => ({
+        backupConfig: {
+          customDir:
+            patch.customDir !== undefined
+              ? patch.customDir?.trim() || null
+              : state.backupConfig.customDir,
+        },
+      }));
+      scheduleSave();
+    },
+
+    updateShortcuts: (patch) => {
+      set((state) => ({
+        shortcuts: {
+          enabled:
+            patch.enabled !== undefined
+              ? patch.enabled
+              : state.shortcuts.enabled,
+          bindings:
+            patch.bindings !== undefined
+              ? { ...state.shortcuts.bindings, ...patch.bindings }
+              : state.shortcuts.bindings,
+        },
+      }));
+      scheduleSave();
+    },
+
+    setShortcutBinding: (action, shortcut) => {
+      set((state) => ({
+        shortcuts: {
+          ...state.shortcuts,
+          bindings: {
+            ...state.shortcuts.bindings,
+            [action]: shortcut.trim(),
+          },
+        },
+      }));
+      scheduleSave();
+    },
+
+    resetShortcuts: () => {
+      set({
+        shortcuts: {
+          enabled: DEFAULT_SHORTCUT_SETTINGS.enabled,
+          bindings: { ...DEFAULT_SHORTCUT_SETTINGS.bindings },
+        },
+      });
+      scheduleSave();
+    },
+
     upsertCalendarCheckIn: (dateKey, payload) => {
+      pushUndo(`修改 ${dateKey} 打卡`);
       const trimmed = payload.note.trim();
       set((state) => {
         const next = { ...state.calendarCheckIns };
@@ -879,6 +1255,8 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     clearCalendarCheckIn: (dateKey) => {
+      if (!(dateKey in get().calendarCheckIns)) return;
+      pushUndo(`清除 ${dateKey} 打卡`);
       set((state) => {
         if (!(dateKey in state.calendarCheckIns)) return state;
         const next = { ...state.calendarCheckIns };
@@ -891,6 +1269,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     addPlan: (title, color) => {
       const trimmed = title.trim();
       if (!trimmed) return;
+      pushUndo(`新增计划「${trimmed}」`);
       const newPlan: PlanItem = {
         id: makeId("plan"),
         title: trimmed,
@@ -902,6 +1281,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     updatePlan: (id, patch) => {
+      pushUndo("编辑计划");
       set((state) => ({
         plans: state.plans.map((item) => {
           if (item.id !== id) return item;
@@ -921,6 +1301,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
       const nextStars = clampStars(stars);
       const target = get().plans.find((item) => item.id === id);
       if (!target || target.stars === nextStars) return;
+      pushUndo(`调整「${target.title}」进度`);
       set((state) => ({
         plans: state.plans.map((item) =>
           item.id === id ? { ...item, stars: nextStars } : item,
@@ -930,8 +1311,19 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     deletePlan: (id) => {
+      const target = get().plans.find((item) => item.id === id);
+      if (!target) return;
+      pushUndo(`删除计划「${target.title}」`);
+      const trashed: TrashItem = {
+        id: makeId("trash"),
+        kind: "plan",
+        title: target.title,
+        deletedAt: Date.now(),
+        payload: target,
+      };
       set((state) => ({
         plans: state.plans.filter((item) => item.id !== id),
+        trash: [trashed, ...pruneExpiredTrash(state.trash)],
       }));
       scheduleSave();
     },
@@ -939,6 +1331,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     addTodo: (text, category) => {
       const trimmed = text.trim();
       if (!trimmed) return;
+      pushUndo(`添加待办「${trimmed}」`);
       const item: TodoItem = {
         id: makeId("todo"),
         text: trimmed,
@@ -951,6 +1344,9 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     toggleTodo: (id) => {
+      const target = get().todos.find((item) => item.id === id);
+      if (!target) return;
+      pushUndo(target.done ? "取消完成待办" : "完成待办");
       set((state) => ({
         todos: state.todos.map((item) =>
           item.id === id ? { ...item, done: !item.done } : item,
@@ -960,14 +1356,26 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     deleteTodo: (id) => {
+      const target = get().todos.find((item) => item.id === id);
+      if (!target) return;
+      pushUndo(`删除待办「${target.text}」`);
+      const trashed: TrashItem = {
+        id: makeId("trash"),
+        kind: "todo",
+        title: target.text,
+        deletedAt: Date.now(),
+        payload: target,
+      };
       set((state) => ({
         todos: state.todos.filter((item) => item.id !== id),
+        trash: [trashed, ...pruneExpiredTrash(state.trash)],
       }));
       scheduleSave();
     },
 
     addMemo: (theme = "cream") => {
       const id = makeId("memo");
+      pushUndo("新建便签");
       const newMemo: MemoNote = {
         id,
         title: "新便签",
@@ -984,6 +1392,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     updateMemo: (id, patch) => {
+      pushUndo("编辑便签", `memo:${id}`);
       set((state) => ({
         memos: state.memos.map((memo) =>
           memo.id === id
@@ -999,12 +1408,28 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     deleteMemo: (id) => {
-      set((state) => {
-        if (state.memos.length <= 1) return state;
-        const remaining = state.memos.filter((memo) => memo.id !== id);
+      const state = get();
+      if (state.memos.length <= 1) return;
+      const target = state.memos.find((memo) => memo.id === id);
+      if (!target) return;
+      pushUndo(`删除便签「${target.title || "无标题"}」`);
+      const trashed: TrashItem = {
+        id: makeId("trash"),
+        kind: "memo",
+        title: target.title.trim() || "无标题便签",
+        deletedAt: Date.now(),
+        payload: target,
+      };
+      set((prev) => {
+        if (prev.memos.length <= 1) return prev;
+        const remaining = prev.memos.filter((memo) => memo.id !== id);
         const activeMemoId =
-          state.activeMemoId === id ? remaining[0].id : state.activeMemoId;
-        return { memos: remaining, activeMemoId };
+          prev.activeMemoId === id ? remaining[0].id : prev.activeMemoId;
+        return {
+          memos: remaining,
+          activeMemoId,
+          trash: [trashed, ...pruneExpiredTrash(prev.trash)],
+        };
       });
       scheduleSave();
     },
@@ -1066,11 +1491,13 @@ export const useJournalStore = create<JournalStore>((set, get) => {
         return { layouts: { ...base, [id]: next } };
       });
       if (changed) {
+        pushUndo(`调整 ${WIDGET_LABELS[id]} 布局`, `layout:${id}`);
         scheduleSave();
       }
     },
 
     resetLayouts: (viewportW, viewportH) => {
+      pushUndo("重置默认布局");
       set({ layouts: computeDefaultLayouts(viewportW, viewportH) });
       scheduleSave();
     },
@@ -1172,6 +1599,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     addCountdown: (title, targetDate, color) => {
       const trimmed = title.trim();
       if (!trimmed || !isDateKey(targetDate)) return;
+      pushUndo(`添加倒数日「${trimmed}」`);
       const item: CountdownItem = {
         id: makeId("cd"),
         title: trimmed,
@@ -1183,8 +1611,19 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     deleteCountdown: (id) => {
+      const target = get().countdowns.find((item) => item.id === id);
+      if (!target) return;
+      pushUndo(`删除倒数日「${target.title}」`);
+      const trashed: TrashItem = {
+        id: makeId("trash"),
+        kind: "countdown",
+        title: target.title,
+        deletedAt: Date.now(),
+        payload: target,
+      };
       set((state) => ({
         countdowns: state.countdowns.filter((item) => item.id !== id),
+        trash: [trashed, ...pruneExpiredTrash(state.trash)],
       }));
       scheduleSave();
     },

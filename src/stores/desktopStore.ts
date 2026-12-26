@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  applyGlobalShortcuts,
   fetchDesktopState,
   fetchFullscreenState,
   isTauriRuntime,
@@ -8,17 +9,23 @@ import {
   setNativeClickThrough,
   setNativeLayoutLocked,
   setNativeParticlesEnabled,
+  setNativeWidgetsHidden,
   subscribeDesktopState,
   subscribeFullscreenState,
   subscribeOpenGuide,
   subscribeOpenSettings,
+  subscribeShortcutAction,
   type BuiltinWallpaper,
   type DesktopModeState,
+  type ShortcutApplyResult,
+  type ShortcutConfig,
+  type ShortcutConflict,
 } from "../lib/desktopBridge";
 import type { TypographyTargetId } from "../lib/typographyTypes";
 import { useJournalStore } from "./journalStore";
 
-export type SettingsTabId = "wallpaper" | "typography" | "system";
+export type SettingsTabId = "wallpaper" | "typography" | "system" | "safety";
+export type QuickCaptureTab = "todo" | "memo";
 
 interface DesktopStore extends DesktopModeState {
   isTauri: boolean;
@@ -28,6 +35,11 @@ interface DesktopStore extends DesktopModeState {
   settingsTab: SettingsTabId;
   settingsFocusModule: TypographyTargetId | "global";
   guideOpen: boolean;
+  quickCaptureOpen: boolean;
+  quickCaptureTab: QuickCaptureTab;
+  focusToggleSeq: number;
+  handledFocusToggleSeq: number;
+  shortcutConflicts: ShortcutConflict[];
   builtinWallpapers: BuiltinWallpaper[];
   builtinWallpapersLoading: boolean;
   errorMessage: string | null;
@@ -38,6 +50,10 @@ interface DesktopStore extends DesktopModeState {
   toggleClickThrough: (enabled: boolean) => Promise<void>;
   toggleLayoutLocked: (locked: boolean) => Promise<void>;
   toggleParticlesEnabled: (enabled: boolean) => Promise<void>;
+  toggleWidgetsHidden: (hidden: boolean) => Promise<void>;
+  syncShortcuts: (config: ShortcutConfig) => Promise<ShortcutApplyResult>;
+  setQuickCapture: (open: boolean, tab?: QuickCaptureTab) => void;
+  consumeFocusToggle: () => boolean;
   setSettingsOpen: (open: boolean) => void;
   setSettingsTab: (tab: SettingsTabId) => void;
   openSettingsAt: (
@@ -65,6 +81,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   layoutLocked: true,
   particlesEnabled: true,
   wallpaperBehindIcons: false,
+  widgetsHidden: false,
   isTauri: isTauriRuntime(),
   isSyncing: false,
   isFullscreenPaused: false,
@@ -72,6 +89,11 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   settingsTab: "wallpaper",
   settingsFocusModule: "global",
   guideOpen: false,
+  quickCaptureOpen: false,
+  quickCaptureTab: "todo",
+  focusToggleSeq: 0,
+  handledFocusToggleSeq: 0,
+  shortcutConflicts: [],
   builtinWallpapers: [],
   builtinWallpapersLoading: false,
   errorMessage: null,
@@ -90,6 +112,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
         layoutLocked: initial.layoutLocked,
         particlesEnabled: initial.particlesEnabled,
         wallpaperBehindIcons: initial.wallpaperBehindIcons,
+        widgetsHidden: initial.widgetsHidden,
         isFullscreenPaused: isFullscreen,
       });
     } catch (error) {
@@ -100,38 +123,79 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       set({ isSyncing: false });
     }
 
-    const [unlistenMode, unlistenFullscreen, unlistenSettings, unlistenGuide] =
-      await Promise.all([
-        subscribeDesktopState((next) => {
+    const [
+      unlistenMode,
+      unlistenFullscreen,
+      unlistenSettings,
+      unlistenGuide,
+      unlistenShortcut,
+    ] = await Promise.all([
+      subscribeDesktopState((next) => {
+        set({
+          clickThrough: next.clickThrough,
+          layoutLocked: next.layoutLocked,
+          particlesEnabled: next.particlesEnabled,
+          wallpaperBehindIcons: next.wallpaperBehindIcons,
+          widgetsHidden: next.widgetsHidden,
+          lastActionText: `托盘/系统同步 ${formatNow()}`,
+        });
+      }),
+      subscribeFullscreenState((payload) => {
+        set({
+          isFullscreenPaused: payload.isFullscreen,
+          lastActionText: payload.isFullscreen
+            ? `检测到全屏应用，已暂停动效 · ${formatNow()}`
+            : `已恢复桌面氛围动效 · ${formatNow()}`,
+        });
+      }),
+      subscribeOpenSettings(() => {
+        set({ settingsOpen: true, guideOpen: false, quickCaptureOpen: false });
+      }),
+      subscribeOpenGuide(() => {
+        set({ guideOpen: true, settingsOpen: false, quickCaptureOpen: false });
+      }),
+      subscribeShortcutAction((action) => {
+        if (action === "quickCapture") {
           set({
-            clickThrough: next.clickThrough,
-            layoutLocked: next.layoutLocked,
-            particlesEnabled: next.particlesEnabled,
-            wallpaperBehindIcons: next.wallpaperBehindIcons,
-            lastActionText: `托盘/系统同步 ${formatNow()}`,
+            quickCaptureOpen: true,
+            settingsOpen: false,
+            guideOpen: false,
+            lastActionText: `快捷记录 · ${formatNow()}`,
           });
-        }),
-        subscribeFullscreenState((payload) => {
+        } else if (action === "newTodo") {
           set({
-            isFullscreenPaused: payload.isFullscreen,
-            lastActionText: payload.isFullscreen
-              ? `检测到全屏应用，已暂停动效 · ${formatNow()}`
-              : `已恢复桌面氛围动效 · ${formatNow()}`,
+            quickCaptureOpen: true,
+            quickCaptureTab: "todo",
+            settingsOpen: false,
+            guideOpen: false,
+            lastActionText: `快捷添加待办 · ${formatNow()}`,
           });
-        }),
-        subscribeOpenSettings(() => {
-          set({ settingsOpen: true, guideOpen: false });
-        }),
-        subscribeOpenGuide(() => {
-          set({ guideOpen: true, settingsOpen: false });
-        }),
-      ]);
+        } else if (action === "newMemo") {
+          set({
+            quickCaptureOpen: true,
+            quickCaptureTab: "memo",
+            settingsOpen: false,
+            guideOpen: false,
+            lastActionText: `快捷新建便签 · ${formatNow()}`,
+          });
+        } else if (action === "toggleFocus") {
+          const journal = useJournalStore.getState();
+          journal.updateWidgetLayout("pomodoro", { visible: true });
+          set((state) => ({
+            widgetsHidden: false,
+            focusToggleSeq: state.focusToggleSeq + 1,
+            lastActionText: `番茄钟快捷控制 · ${formatNow()}`,
+          }));
+        }
+      }),
+    ]);
 
     return () => {
       unlistenMode();
       unlistenFullscreen();
       unlistenSettings();
       unlistenGuide();
+      unlistenShortcut();
     };
   },
 
@@ -276,10 +340,59 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     }
   },
 
+  toggleWidgetsHidden: async (hidden: boolean) => {
+    set({ isSyncing: true, errorMessage: null });
+    try {
+      const prev = get();
+      const next = await setNativeWidgetsHidden(hidden);
+      set({
+        widgetsHidden: next.widgetsHidden,
+        clickThrough: isTauriRuntime() ? next.clickThrough : prev.clickThrough,
+        layoutLocked: isTauriRuntime() ? next.layoutLocked : prev.layoutLocked,
+        particlesEnabled: isTauriRuntime()
+          ? next.particlesEnabled
+          : prev.particlesEnabled,
+        wallpaperBehindIcons: isTauriRuntime()
+          ? next.wallpaperBehindIcons
+          : prev.wallpaperBehindIcons,
+        interactionCount: prev.interactionCount + 1,
+        lastActionText: hidden
+          ? `已进入隐私隐藏 · ${formatNow()}`
+          : `已恢复显示组件 · ${formatNow()}`,
+      });
+    } catch (error) {
+      set({ errorMessage: `切换隐私隐藏失败：${String(error)}` });
+    } finally {
+      set({ isSyncing: false });
+    }
+  },
+
+  syncShortcuts: async (config: ShortcutConfig) => {
+    const result = await applyGlobalShortcuts(config);
+    set({ shortcutConflicts: result.conflicts });
+    return result;
+  },
+
+  setQuickCapture: (open: boolean, tab?: QuickCaptureTab) =>
+    set((state) => ({
+      quickCaptureOpen: open,
+      quickCaptureTab: tab ?? state.quickCaptureTab,
+      settingsOpen: open ? false : state.settingsOpen,
+      guideOpen: open ? false : state.guideOpen,
+    })),
+
+  consumeFocusToggle: () => {
+    const { focusToggleSeq, handledFocusToggleSeq } = get();
+    if (focusToggleSeq <= handledFocusToggleSeq) return false;
+    set({ handledFocusToggleSeq: focusToggleSeq });
+    return true;
+  },
+
   setSettingsOpen: (open: boolean) =>
     set((state) => ({
       settingsOpen: open,
       guideOpen: open ? false : state.guideOpen,
+      quickCaptureOpen: open ? false : state.quickCaptureOpen,
     })),
 
   setSettingsTab: (tab: SettingsTabId) => set({ settingsTab: tab }),

@@ -6,6 +6,33 @@ export interface DesktopModeState {
   layoutLocked: boolean;
   particlesEnabled: boolean;
   wallpaperBehindIcons: boolean;
+  widgetsHidden: boolean;
+}
+
+export interface HistoryBackupEntry {
+  fileName: string;
+  date: string;
+  sizeBytes: number;
+  modifiedAtMs: number;
+  todoCount: number;
+  memoCount: number;
+  planCount: number;
+}
+
+export interface ShortcutConfig {
+  enabled: boolean;
+  bindings: Record<string, string>;
+}
+
+export interface ShortcutConflict {
+  action: string;
+  shortcut: string;
+  reason: string;
+}
+
+export interface ShortcutApplyResult {
+  registered: string[];
+  conflicts: ShortcutConflict[];
 }
 
 export interface InteractiveRect {
@@ -40,6 +67,7 @@ const EVENT_FULLSCREEN_STATE_CHANGED = "fullscreen-state-changed";
 const EVENT_OPEN_SETTINGS = "open-settings-panel";
 const EVENT_OPEN_GUIDE = "open-guide-panel";
 const EVENT_WALLPAPER_CHANGED = "wallpaper-changed";
+const EVENT_SHORTCUT_ACTION = "shortcut-action";
 const BROWSER_STORE_KEY = "cozydesk_store_v1";
 
 export function isTauriRuntime(): boolean {
@@ -60,6 +88,7 @@ export async function fetchDesktopState(): Promise<DesktopModeState> {
       layoutLocked: true,
       particlesEnabled: true,
       wallpaperBehindIcons: false,
+      widgetsHidden: false,
     };
   }
   return invoke<DesktopModeState>("get_desktop_state");
@@ -105,6 +134,7 @@ export async function setNativeClickThrough(
       layoutLocked: true,
       particlesEnabled: true,
       wallpaperBehindIcons: false,
+      widgetsHidden: false,
     };
   }
   return invoke<DesktopModeState>("set_click_through", { enabled });
@@ -119,6 +149,7 @@ export async function setNativeLayoutLocked(
       layoutLocked: locked,
       particlesEnabled: true,
       wallpaperBehindIcons: false,
+      widgetsHidden: false,
     };
   }
   return invoke<DesktopModeState>("set_layout_locked", { locked });
@@ -133,9 +164,25 @@ export async function setNativeParticlesEnabled(
       layoutLocked: true,
       particlesEnabled: enabled,
       wallpaperBehindIcons: false,
+      widgetsHidden: false,
     };
   }
   return invoke<DesktopModeState>("set_particles_enabled", { enabled });
+}
+
+export async function setNativeWidgetsHidden(
+  hidden: boolean,
+): Promise<DesktopModeState> {
+  if (!isTauriRuntime()) {
+    return {
+      clickThrough: false,
+      layoutLocked: true,
+      particlesEnabled: true,
+      wallpaperBehindIcons: false,
+      widgetsHidden: hidden,
+    };
+  }
+  return invoke<DesktopModeState>("set_widgets_hidden", { hidden });
 }
 
 export async function reapplyNativeDesktopBottom(): Promise<void> {
@@ -313,4 +360,45 @@ export function finishQuit(saved: boolean): Promise<void> {
 export async function takeRecoveryNotice(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return invoke("take_recovery_notice");
+}
+
+export async function listHistoryBackups(): Promise<HistoryBackupEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<HistoryBackupEntry[]>("list_history_backups");
+}
+
+export async function createHistoryBackup<T>(
+  data: T,
+): Promise<HistoryBackupEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<HistoryBackupEntry[]>("create_history_backup", { data });
+}
+
+export async function previewHistoryBackup<T>(fileName: string): Promise<T> {
+  return invoke<T>("preview_history_backup", { fileName });
+}
+
+export async function pickBackupFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在桌面客户端中选择自动备份目录");
+  }
+  return invoke<string | null>("pick_backup_folder");
+}
+
+export async function applyGlobalShortcuts(
+  config: ShortcutConfig,
+): Promise<ShortcutApplyResult> {
+  if (!isTauriRuntime()) {
+    return { registered: [], conflicts: [] };
+  }
+  return invoke<ShortcutApplyResult>("apply_global_shortcuts", { config });
+}
+
+export async function subscribeShortcutAction(
+  handler: (action: string) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>(EVENT_SHORTCUT_ACTION, (event) => {
+    handler(event.payload);
+  });
 }

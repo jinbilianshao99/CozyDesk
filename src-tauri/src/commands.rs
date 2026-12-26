@@ -9,11 +9,12 @@ use tauri_plugin_notification::NotificationExt;
 use crate::error::DesktopError;
 use crate::state::{
     AppState, DesktopModeState, InteractiveRect, apply_click_through, apply_interactive_regions,
-    apply_layout_locked, apply_particles_enabled, apply_wallpaper_state, reapply_desktop_layers,
+    apply_layout_locked, apply_particles_enabled, apply_wallpaper_state, apply_widgets_hidden,
+    reapply_desktop_layers,
 };
 use crate::wallpaper::{self, BuiltinWallpaper, ImportedWallpaper};
 use crate::win_desktop;
-use crate::{backup, storage, tray::QuitState};
+use crate::{backup, shortcuts, storage, tray::QuitState};
 
 /// Toggles native click-through mode (`WS_EX_TRANSPARENT`).
 #[tauri::command]
@@ -34,6 +35,12 @@ pub fn set_particles_enabled(
     enabled: bool,
 ) -> Result<DesktopModeState, DesktopError> {
     apply_particles_enabled(&app, enabled)
+}
+
+/// Temporarily hides or shows all journal widgets (screen-sharing / privacy mode).
+#[tauri::command]
+pub fn set_widgets_hidden(app: AppHandle, hidden: bool) -> Result<DesktopModeState, DesktopError> {
+    apply_widgets_hidden(&app, hidden)
 }
 
 /// Returns the current CozyDesk desktop interaction modes.
@@ -108,6 +115,10 @@ pub async fn save_store(app: AppHandle, data: Value) -> Result<(), DesktopError>
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = io_lock.lock().map_err(|_| DesktopError::StateLock)?;
         storage::save_store_to_path(&path, &data)?;
+        let today = backup::current_date_key();
+        if let Err(err) = backup::write_daily_backup(&path, &data, &today, false) {
+            tracing::warn!(%err, "failed to write automatic daily backup");
+        }
         tracing::debug!(path = %path.display(), "saved store.json");
         Ok(())
     })
@@ -231,7 +242,8 @@ pub async fn export_store_backup(data: Value) -> Result<Option<String>, DesktopE
         let Some(target_path) = storage::pick_backup_export_dialog()? else {
             return Ok(None);
         };
-        storage::save_store_to_path(&target_path, &data)?;
+        let sanitized = backup::sanitize_for_export(&data);
+        storage::save_store_to_path(&target_path, &sanitized)?;
         Ok(Some(target_path.to_string_lossy().into_owned()))
     })
     .await
@@ -282,6 +294,7 @@ pub async fn restore_store_backup(app: AppHandle, data: Value) -> Result<(), Des
     let lock = state.store_io_lock();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().map_err(|_| DesktopError::StateLock)?;
+        // Preserve today's independent history when rolling back to an older day.
         backup::restore(&path, &data)
     })
     .await
@@ -289,6 +302,79 @@ pub async fn restore_store_backup(app: AppHandle, data: Value) -> Result<(), Des
         operation: "restore_backup",
         detail: err.to_string(),
     })?
+}
+
+/// Lists up to 30 daily automatic history backups sorted newest-first.
+#[tauri::command]
+pub async fn list_history_backups(
+    app: AppHandle,
+) -> Result<Vec<backup::HistoryBackupEntry>, DesktopError> {
+    let path = storage::resolve_store_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || backup::list_history_backups(&path))
+        .await
+        .map_err(|err| DesktopError::Storage {
+            operation: "list_history_spawn_blocking",
+            detail: err.to_string(),
+        })?
+}
+
+/// Forces creation/refresh of today's history snapshot and returns the updated list.
+#[tauri::command]
+pub async fn create_history_backup(
+    app: AppHandle,
+    data: Value,
+) -> Result<Vec<backup::HistoryBackupEntry>, DesktopError> {
+    let path = storage::resolve_store_path(&app)?;
+    let lock = app.state::<AppState>().store_io_lock();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.lock().map_err(|_| DesktopError::StateLock)?;
+        let today = backup::current_date_key();
+        backup::write_daily_backup(&path, &data, &today, true)?;
+        backup::list_history_backups(&path)
+    })
+    .await
+    .map_err(|err| DesktopError::Storage {
+        operation: "create_history_spawn_blocking",
+        detail: err.to_string(),
+    })?
+}
+
+/// Safely loads and validates a named daily history backup for preview before restore.
+#[tauri::command]
+pub async fn preview_history_backup(
+    app: AppHandle,
+    file_name: String,
+) -> Result<Value, DesktopError> {
+    let path = storage::resolve_store_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || backup::read_history_backup(&path, &file_name))
+        .await
+        .map_err(|err| DesktopError::Storage {
+            operation: "preview_history_spawn_blocking",
+            detail: err.to_string(),
+        })?
+}
+
+/// Opens a native folder picker for mirroring daily automatic backups (e.g. OneDrive).
+#[tauri::command]
+pub async fn pick_backup_folder() -> Result<Option<String>, DesktopError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        storage::pick_backup_folder_dialog()
+            .map(|opt| opt.map(|p| p.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|err| DesktopError::Storage {
+        operation: "pick_backup_folder_spawn_blocking",
+        detail: err.to_string(),
+    })?
+}
+
+/// Applies customizable global shortcut bindings and returns any conflicts detected.
+#[tauri::command]
+pub fn apply_global_shortcuts(
+    app: AppHandle,
+    config: shortcuts::ShortcutConfig,
+) -> Result<shortcuts::ShortcutApplyResult, DesktopError> {
+    shortcuts::apply_shortcuts(&app, &config)
 }
 
 #[tauri::command]

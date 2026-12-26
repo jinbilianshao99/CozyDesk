@@ -27,6 +27,12 @@ const LazyOnboardingGuideModal = lazy(() =>
   })),
 );
 
+const LazyQuickCaptureModal = lazy(() =>
+  import("./components/QuickCaptureModal").then((m) => ({
+    default: m.QuickCaptureModal,
+  })),
+);
+
 const INTERACTIVE_SELECTOR = '[data-cozy-interactive="true"]';
 const INTERACTIVE_PADDING_PX = 4;
 const GOOGLE_FONTS_LINK_ID = "cozydesk-google-fonts";
@@ -52,6 +58,11 @@ export default function App() {
   const clickThrough = useDesktopStore((state) => state.clickThrough);
   const settingsOpen = useDesktopStore((state) => state.settingsOpen);
   const guideOpen = useDesktopStore((state) => state.guideOpen);
+  const quickCaptureOpen = useDesktopStore((state) => state.quickCaptureOpen);
+  const widgetsHidden = useDesktopStore((state) => state.widgetsHidden);
+  const toggleWidgetsHidden = useDesktopStore(
+    (state) => state.toggleWidgetsHidden,
+  );
   const setGuideOpen = useDesktopStore((state) => state.setGuideOpen);
   const wallpaperBehindIcons = useDesktopStore(
     (state) => state.wallpaperBehindIcons,
@@ -65,6 +76,8 @@ export default function App() {
 
   const [hasOpenedSettings, setHasOpenedSettings] = useState(settingsOpen);
   const [hasOpenedGuide, setHasOpenedGuide] = useState(guideOpen);
+  const [hasOpenedQuickCapture, setHasOpenedQuickCapture] =
+    useState(quickCaptureOpen);
   const autoOpenedGuideRef = useRef(false);
   const prevLockedRef = useRef(layoutLocked);
   const lastRegionsKeyRef = useRef<string>("");
@@ -105,6 +118,38 @@ export default function App() {
       setHasOpenedGuide(true);
     }
   }, [guideOpen]);
+
+  useEffect(() => {
+    if (quickCaptureOpen) {
+      setHasOpenedQuickCapture(true);
+    }
+  }, [quickCaptureOpen]);
+
+  // Global keyboard Undo/Redo outside native text inputs.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        useJournalStore.getState().undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        useJournalStore.getState().redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (!hydrated || autoOpenedGuideRef.current) return;
@@ -214,7 +259,8 @@ export default function App() {
   useEffect(() => {
     if (!isTauri) return;
 
-    const fullInteractive = !layoutLocked || settingsOpen || guideOpen || !!quitError;
+    const fullInteractive =
+      !layoutLocked || settingsOpen || guideOpen || quickCaptureOpen || !!quitError;
     if (fullInteractive) {
       const key = "1|";
       if (key !== lastRegionsKeyRef.current) {
@@ -341,7 +387,7 @@ export default function App() {
       unsubscribeJournal();
       window.removeEventListener("resize", scheduleReport);
     };
-  }, [isTauri, layoutLocked, settingsOpen, guideOpen, quitError]);
+  }, [isTauri, layoutLocked, settingsOpen, guideOpen, quickCaptureOpen, quitError]);
 
   // Wait for the saved layout before mounting widgets or loading optional chunks.
   if (!hydrated) {
@@ -367,9 +413,24 @@ export default function App() {
     <div className="relative w-screen h-screen bg-transparent overflow-hidden">
       {showFallbackWallpaper && <WallpaperLayer />}
       {showMainCanvas && <WallpaperCanvas />}
-      <DailyQuoteSticker />
-      <ModeIndicatorBar />
-      <WidgetCanvas />
+      {!widgetsHidden && <DailyQuoteSticker />}
+      {!widgetsHidden && <ModeIndicatorBar />}
+      {!widgetsHidden && <WidgetCanvas />}
+      {widgetsHidden && (
+        <button
+          type="button"
+          data-cozy-interactive="true"
+          onClick={() => void toggleWidgetsHidden(false)}
+          className="fixed top-4 right-4 z-40 rounded-full bg-cozy-paper/85 hover:bg-cozy-paper border border-cozy-border px-3.5 py-1.5 text-xs font-semibold text-cozy-cocoa shadow-journal-sm backdrop-blur-sm transition-colors"
+        >
+          显示手账组件
+        </button>
+      )}
+      {hasOpenedQuickCapture && (
+        <Suspense fallback={null}>
+          <LazyQuickCaptureModal />
+        </Suspense>
+      )}
       {hasOpenedSettings && (
         <Suspense fallback={null}>
           <LazySettingsModal />

@@ -384,6 +384,60 @@ pub fn pick_backup_import_dialog() -> Result<Option<PathBuf>, DesktopError> {
     })
 }
 
+#[cfg(windows)]
+pub fn pick_backup_folder_dialog() -> Result<Option<PathBuf>, DesktopError> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW,
+        SHGetPathFromIDListW,
+    };
+    use windows::core::PCWSTR;
+
+    let title: Vec<u16> = "选择 CozyDesk 自动备份文件夹（例如 OneDrive 同步目录）\0"
+        .encode_utf16()
+        .collect();
+    let bi = BROWSEINFOW {
+        lpszTitle: PCWSTR(title.as_ptr()),
+        ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+        ..Default::default()
+    };
+
+    // SAFETY: `title` stays alive during the synchronous `SHBrowseForFolderW` call;
+    // returned non-null PIDL is freed with `CoTaskMemFree`.
+    let pidl = unsafe { SHBrowseForFolderW(&raw const bi) };
+    if pidl.is_null() {
+        return Ok(None);
+    }
+
+    let mut path_buf = [0u16; 260];
+    // SAFETY: `pidl` is a valid ITEMIDLIST returned by `SHBrowseForFolderW`.
+    let ok = unsafe { SHGetPathFromIDListW(pidl, &mut path_buf) }.as_bool();
+    // SAFETY: `pidl` was allocated by the shell allocator and is freed once here.
+    unsafe { CoTaskMemFree(Some(pidl.cast())) };
+
+    if !ok {
+        return Ok(None);
+    }
+    let len = path_buf
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(path_buf.len());
+    if len == 0 {
+        return Ok(None);
+    }
+    Ok(Some(PathBuf::from(String::from_utf16_lossy(
+        &path_buf[..len],
+    ))))
+}
+
+#[cfg(not(windows))]
+pub fn pick_backup_folder_dialog() -> Result<Option<PathBuf>, DesktopError> {
+    Err(DesktopError::Storage {
+        operation: "pick_backup_folder_dialog",
+        detail: "当前平台暂不支持原生文件夹选择器".to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

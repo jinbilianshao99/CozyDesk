@@ -10,8 +10,11 @@ import {
   Loader2,
   Lock,
   PauseCircle,
+  Plus,
+  Redo2,
   Settings,
   Sparkles,
+  Undo2,
   Unlock,
 } from "lucide-react";
 import { useDesktopStore } from "../stores/desktopStore";
@@ -36,6 +39,11 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
   );
   const setSettingsOpen = useDesktopStore((state) => state.setSettingsOpen);
   const setGuideOpen = useDesktopStore((state) => state.setGuideOpen);
+  const setQuickCapture = useDesktopStore((state) => state.setQuickCapture);
+  const widgetsHidden = useDesktopStore((state) => state.widgetsHidden);
+  const toggleWidgetsHidden = useDesktopStore(
+    (state) => state.toggleWidgetsHidden,
+  );
   const reapplyDesktopBottom = useDesktopStore(
     (state) => state.reapplyDesktopBottom,
   );
@@ -43,6 +51,12 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
 
   const saveStatus = useJournalStore((state) => state.saveStatus);
   const saveError = useJournalStore((state) => state.saveError);
+  const canUndo = useJournalStore((state) => state.canUndo);
+  const canRedo = useJournalStore((state) => state.canRedo);
+  const undoLabel = useJournalStore((state) => state.undoLabel);
+  const redoLabel = useJournalStore((state) => state.redoLabel);
+  const undo = useJournalStore((state) => state.undo);
+  const redo = useJournalStore((state) => state.redo);
   const pauseOnFullscreen = useJournalStore(
     (state) => state.wallpaper.pauseOnFullscreen,
   );
@@ -77,7 +91,7 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
             <h1 className="font-display text-sm font-semibold text-cozy-cocoa tracking-wide flex items-center gap-1.5">
               CozyDesk
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-cozy-beige text-cozy-latte border border-cozy-border">
-                v0.5
+                v0.6
               </span>
             </h1>
             <p
@@ -150,7 +164,47 @@ export const ModeIndicatorBar = memo(function ModeIndicatorBar() {
         </div>
 
         {/* Action buttons */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={undo}
+            aria-label="撤销"
+            title={undoLabel ? `撤销：${undoLabel} (Ctrl+Z)` : "暂无可撤销操作"}
+            className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/55 text-cozy-cocoa border border-cozy-border transition-colors disabled:opacity-35 disabled:hover:bg-cozy-paper"
+          >
+            <Undo2 className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={redo}
+            aria-label="重做"
+            title={redoLabel ? `重做：${redoLabel} (Ctrl+Shift+Z)` : "暂无可重做操作"}
+            className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-cozy-paper hover:bg-cozy-sakura/55 text-cozy-cocoa border border-cozy-border transition-colors disabled:opacity-35 disabled:hover:bg-cozy-paper"
+          >
+            <Redo2 className="w-3 h-3" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuickCapture(true, "todo")}
+            title="快速记录待办或便签（默认 Alt+Space）"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-semibold bg-cozy-sakura/55 hover:bg-cozy-sakura/85 text-cozy-cocoa border border-cozy-peach/45 transition-colors"
+          >
+            <Plus className="w-3 h-3 text-cozy-coral" />
+            速记
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void toggleWidgetsHidden(!widgetsHidden)}
+            title="隐私模式：一键隐藏/显示所有手账组件（默认 Ctrl+Alt+H）"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-medium bg-cozy-paper hover:bg-cozy-beige text-cozy-latte hover:text-cozy-cocoa border border-cozy-border transition-colors"
+          >
+            <EyeOff className="w-3 h-3" />
+          </button>
+
           <button
             type="button"
             onClick={() => setGuideOpen(true)}
