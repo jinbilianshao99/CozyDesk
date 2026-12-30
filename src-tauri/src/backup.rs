@@ -306,7 +306,7 @@ fn preserve_local_settings(previous: &Value, incoming: &Value) -> Value {
         {
             settings.remove("timer");
         }
-        for key in ["backupConfig", "shortcuts", "careReminders"] {
+        for key in ["backupConfig", "shortcuts", "careReminders", "updater"] {
             match previous.get(key) {
                 Some(local_value) => {
                     target_obj.insert(key.to_owned(), local_value.clone());
@@ -320,8 +320,8 @@ fn preserve_local_settings(previous: &Value, incoming: &Value) -> Value {
     sanitized
 }
 
-/// Clears machine-local `backupConfig.customDir` before writing an exported backup
-/// file so local filesystem paths are not carried across machines.
+/// Clears machine-local `backupConfig.customDir` and `updater.mirrorPrefix` before
+/// writing an exported backup file so local paths or download mirrors are not carried across machines.
 pub fn sanitize_for_export(data: &Value) -> Value {
     let mut exported = data.clone();
     if let Some(cfg) = exported
@@ -329,6 +329,9 @@ pub fn sanitize_for_export(data: &Value) -> Value {
         .and_then(Value::as_object_mut)
     {
         cfg.insert("customDir".to_owned(), Value::Null);
+    }
+    if let Some(updater) = exported.get_mut("updater").and_then(Value::as_object_mut) {
+        updater.insert("mirrorPrefix".to_owned(), Value::String(String::new()));
     }
     exported
 }

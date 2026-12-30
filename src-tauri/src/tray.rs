@@ -5,9 +5,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::error::DesktopError;
 use crate::state::{
-    AppState, DesktopModeState, EVENT_OPEN_GUIDE, EVENT_OPEN_SETTINGS, MAIN_WINDOW_LABEL,
-    apply_click_through, apply_layout_locked, apply_particles_enabled, apply_widgets_hidden,
-    reapply_desktop_layers,
+    AppState, DesktopModeState, EVENT_OPEN_GUIDE, EVENT_OPEN_SETTINGS, EVENT_OPEN_UPDATES,
+    MAIN_WINDOW_LABEL, apply_click_through, apply_layout_locked, apply_particles_enabled,
+    apply_widgets_hidden, reapply_desktop_layers,
 };
 
 #[derive(Default)]
@@ -35,6 +35,7 @@ const MENU_ID_TOGGLE_PARTICLES: &str = "toggle_particles";
 const MENU_ID_TOGGLE_HIDE_WIDGETS: &str = "toggle_hide_widgets";
 const MENU_ID_OPEN_SETTINGS: &str = "open_settings";
 const MENU_ID_OPEN_GUIDE: &str = "open_guide";
+const MENU_ID_CHECK_UPDATES: &str = "check_updates";
 const MENU_ID_REAPPLY_BOTTOM: &str = "reapply_bottom";
 const MENU_ID_QUIT: &str = "quit";
 
@@ -45,6 +46,7 @@ pub struct TrayMenuHandles {
     toggle_click_through: MenuItem<tauri::Wry>,
     toggle_particles: MenuItem<tauri::Wry>,
     toggle_hide_widgets: MenuItem<tauri::Wry>,
+    check_updates: MenuItem<tauri::Wry>,
 }
 
 impl TrayMenuHandles {
@@ -110,6 +112,16 @@ impl TrayMenuHandles {
             .map_err(|err| DesktopError::Tray(err.to_string()))?;
         Ok(())
     }
+
+    pub fn set_update_hint(&self, latest_version: Option<&str>) -> Result<(), DesktopError> {
+        let label = match latest_version {
+            Some(ver) => format!("发现新版本 v{ver}"),
+            None => "检查更新".to_owned(),
+        };
+        self.check_updates
+            .set_text(label)
+            .map_err(|err| DesktopError::Tray(err.to_string()))
+    }
 }
 
 /// Initializes the CozyDesk system tray icon and right-click context menu.
@@ -172,6 +184,8 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
         true,
         None::<&str>,
     )?;
+    let check_updates =
+        MenuItem::with_id(app, MENU_ID_CHECK_UPDATES, "检查更新", true, None::<&str>)?;
     let reapply_bottom = MenuItem::with_id(
         app,
         MENU_ID_REAPPLY_BOTTOM,
@@ -192,6 +206,7 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
             &sep_mid,
             &open_settings,
             &open_guide,
+            &check_updates,
             &reapply_bottom,
             &sep_end,
             &quit,
@@ -219,6 +234,7 @@ pub fn setup_tray(app: &AppHandle, initial_state: DesktopModeState) -> Result<()
         toggle_click_through,
         toggle_particles,
         toggle_hide_widgets,
+        check_updates,
     };
     handles.sync_labels(initial_state)?;
 
@@ -293,6 +309,19 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
             }
             if let Err(err) = app.emit(EVENT_OPEN_GUIDE, ()) {
                 tracing::warn!(%err, "failed to emit open-guide event");
+            }
+        }
+        MENU_ID_CHECK_UPDATES => {
+            if app
+                .state::<AppState>()
+                .snapshot()
+                .map(|s| s.click_through)
+                .unwrap_or(false)
+            {
+                let _ = apply_click_through(app, false);
+            }
+            if let Err(err) = app.emit(EVENT_OPEN_UPDATES, ()) {
+                tracing::warn!(%err, "failed to emit open-updates event");
             }
         }
         MENU_ID_REAPPLY_BOTTOM => {

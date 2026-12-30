@@ -2,6 +2,25 @@
 
 All notable changes to **CozyDesk（暖系手账桌面）** will be documented in this file.
 
+## [1.0.1] - 2026-12-30
+
+在 `v1.0.0` 完整功能基础上，新增基于 GitHub Releases 的零服务器在线更新，并进行全链路性能瘦身与 UI 细节精修，继续保持版本 1 `store.json` 100% 向后兼容。
+
+### Added
+- **基于 GitHub Releases 的零服务器在线更新（`updater.rs` / `UpdateSettingsCard.tsx`）**：
+  - 无需自建服务器：优先直连 GitHub Releases CDN 托管的 `latest.json` 清单（规避 API 速率限制），不可达时自动回退至 GitHub Releases REST API 并解析官方 `digest` 摘要。
+  - **严格安全与完整性保障**：SemVer 语义化版本比对、仅允许来自本仓库 GitHub Releases 的 HTTPS 安装包 URL 白名单、流式分块下载（实时字节/百分比/速度进度与随时取消）、强制 SHA-256 哈希校验（不匹配立即删除损坏文件）、仅执行本进程已校验产物，并在启动 NSIS/MSI 覆盖升级前自动刷新 `store.last-good.json` 恢复点与释放桌面壁纸层，完整保留全部手账数据。
+  - **国内网络友好与防劫持**：支持可选 HTTPS 加速镜像前缀（导入外部备份时自动保留本机更新配置，导出时自动剥离 `updater.mirrorPrefix`），也可一键在系统浏览器打开 GitHub Release 页面手动下载；支持启动 6 秒后静默检查、忽略当前版本提醒。
+  - **多入口联动提醒**：发现新版本时，顶部状态栏显示呼吸光效「发现 vX.Y.Z」胶囊，设置「组件与系统」标签出现未读蜜桃圆点，系统托盘菜单同步变为「发现新版本 vX.Y.Z」并支持右键直达更新面板。
+- **CI 自动生成 `latest.json`**：Windows 发布流水线（`release-windows.yml`）在构建 `.exe` / `.msi` 后自动计算 SHA-256 与文件体积并随 Release 同步发布 `latest.json`。
+
+### Changed & Optimized
+- **彻底移除 `framer-motion` 依赖打包**：全面替换为纯 CSS GPU 合成 `@keyframes`（`cozy-card-enter` / `cozy-bar-enter` / `cozy-fade-in` / `cozy-modal-enter` / `cozy-pop-enter` / `cozy-update-pill`）与 `prefers-reduced-motion` 降级，完全消除主包中原 `vendor-motion`（~114 kB）运行时开销，弹窗与卡片交互更轻快跟手。
+- **Rust 全屏监听零唤醒休眠（`state.rs`）**：将 `spawn_fullscreen_watcher` 从固定轮询改为 `Condvar` 阻塞休眠，在关闭氛围粒子且非动态视频壁纸（或关闭全屏自动休眠）时零 CPU 唤醒，同时保持壁纸滑块调节不触发多余唤醒的性能不变式。
+- **壁纸粒子画布自适应降采样（`WallpaperCanvasView.tsx`）**：将粒子背景画布动态限制在 `<= 0.75x` 渲染比例且长边上限 `1440px`，显著降低高分屏（2K/4K）GPU 填充与内存占用。
+- **便签输入防抖优化（`MemoWidget.tsx`）**：`StickyNotePane` 引入本地草稿态与 180ms 防抖提交（失焦/卸载立即落盘并同步外部撤销或备份恢复），高频打字零卡顿。
+- **UI 细节与引导升级**：顶部栏显示从桌面宿主同步的真实应用版本号并新增按钮微缩触感反馈；月历顶部横幅新增「本月打卡 N 天」计数胶囊；卡片悬停支持透明度自适应微升；使用教程与常见问题同步补充在线更新说明。
+
 ## [1.0.0] - 2026-12-26
 
 - 新增久坐、喝水和护眼提醒。支持独立间隔、跨夜时段、仅周一至周五、合并通知、延后十分钟和暂停一小时。隐私和全屏模式自动暂停关爱提醒。

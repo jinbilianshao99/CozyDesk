@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   Bell,
   CalendarClock,
@@ -716,60 +715,53 @@ function TodoList({
         </ul>
       ) : (
         <ul>
-          <AnimatePresence initial={false}>
-            {todos.map((item) => {
-              const rowDraggable = canDrag && !item.done;
-              return (
-                <motion.li
-                  key={item.id}
-                  layout="position"
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 12 }}
-                  transition={{ type: "spring", stiffness: 360, damping: 28 }}
-                  draggable={rowDraggable}
-                  onDragStart={() => {
-                    if (rowDraggable) setDraggingId(item.id);
-                  }}
-                  onDragOver={(e) => {
-                    if (!rowDraggable || !draggingId || draggingId === item.id)
-                      return;
-                    e.preventDefault();
-                    setDragOverId(item.id);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverId === item.id) setDragOverId(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (draggingId && rowDraggable && draggingId !== item.id) {
-                      onReorder(draggingId, item.id);
-                    }
-                    setDraggingId(null);
-                    setDragOverId(null);
-                  }}
-                  onDragEnd={() => {
-                    setDraggingId(null);
-                    setDragOverId(null);
-                  }}
-                  className={`${rowClass} ${
-                    dragOverId === item.id
-                      ? "bg-cozy-sakura/35 rounded-md"
-                      : ""
-                  }`}
-                  style={{ height: ROW_HEIGHT }}
-                >
-                  <TodoActions
-                    item={item}
-                    todayKey={todayKey}
-                    draggableRow={rowDraggable}
-                    showCompletedDate={tab === "history"}
-                    onEdit={onEdit}
-                  />
-                </motion.li>
-              );
-            })}
-          </AnimatePresence>
+          {todos.map((item) => {
+            const rowDraggable = canDrag && !item.done;
+            return (
+              <li
+                key={item.id}
+                draggable={rowDraggable}
+                onDragStart={() => {
+                  if (rowDraggable) setDraggingId(item.id);
+                }}
+                onDragOver={(e) => {
+                  if (!rowDraggable || !draggingId || draggingId === item.id)
+                    return;
+                  e.preventDefault();
+                  setDragOverId(item.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverId === item.id) setDragOverId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (draggingId && rowDraggable && draggingId !== item.id) {
+                    onReorder(draggingId, item.id);
+                  }
+                  setDraggingId(null);
+                  setDragOverId(null);
+                }}
+                onDragEnd={() => {
+                  setDraggingId(null);
+                  setDragOverId(null);
+                }}
+                className={`${rowClass} transition-colors ${
+                  dragOverId === item.id
+                    ? "bg-cozy-sakura/35 rounded-md"
+                    : ""
+                }`}
+                style={{ height: ROW_HEIGHT }}
+              >
+                <TodoActions
+                  item={item}
+                  todayKey={todayKey}
+                  draggableRow={rowDraggable}
+                  showCompletedDate={tab === "history"}
+                  onEdit={onEdit}
+                />
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

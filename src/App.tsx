@@ -239,6 +239,16 @@ export default function App() {
     });
   }, [hydrated, isTauri]);
 
+  // Silently check GitHub Releases for a newer version 6s after startup so initial paint stays instant.
+  useEffect(() => {
+    if (!hydrated || !isTauri) return;
+    if (!useJournalStore.getState().updater.autoCheck) return;
+    const timer = window.setTimeout(() => {
+      void useDesktopStore.getState().checkForUpdates({ silent: true });
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, isTauri]);
+
   // Flush layout coordinates immediately whenever user switches back to locked mode.
   useEffect(() => {
     if (!prevLockedRef.current && layoutLocked) {

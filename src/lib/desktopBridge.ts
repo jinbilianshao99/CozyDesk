@@ -62,12 +62,46 @@ export interface BuiltinWallpaper {
   canSyncSystem: boolean;
 }
 
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseTitle: string;
+  releaseNotes: string;
+  publishedAt: string | null;
+  releaseUrl: string;
+  assetName: string | null;
+  assetUrl: string | null;
+  assetSize: number | null;
+  assetSha256: string | null;
+  source: string;
+}
+
+export interface UpdateDownloadProgress {
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  speedBytesPerSec: number;
+  status: "downloading" | "verifying" | "ready" | "cancelled" | "error";
+}
+
+export interface DownloadedUpdateInfo {
+  version: string;
+  fileName: string;
+  filePath: string;
+  size: number;
+  sha256: string;
+  verified: boolean;
+}
+
 const EVENT_DESKTOP_STATE_CHANGED = "desktop-state-changed";
 const EVENT_FULLSCREEN_STATE_CHANGED = "fullscreen-state-changed";
 const EVENT_OPEN_SETTINGS = "open-settings-panel";
 const EVENT_OPEN_GUIDE = "open-guide-panel";
+const EVENT_OPEN_UPDATES = "open-updates-panel";
 const EVENT_WALLPAPER_CHANGED = "wallpaper-changed";
 const EVENT_SHORTCUT_ACTION = "shortcut-action";
+const EVENT_UPDATE_DOWNLOAD_PROGRESS = "update-download-progress";
 const BROWSER_STORE_KEY = "cozydesk_store_v1";
 
 export function isTauriRuntime(): boolean {
@@ -401,4 +435,99 @@ export async function subscribeShortcutAction(
   return listen<string>(EVENT_SHORTCUT_ACTION, (event) => {
     handler(event.payload);
   });
+}
+
+export async function fetchAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) {
+    return "1.0.1";
+  }
+  return invoke<string>("get_app_version");
+}
+
+export async function checkForAppUpdates(
+  mirrorPrefix?: string,
+): Promise<UpdateCheckResult> {
+  if (!isTauriRuntime()) {
+    return {
+      currentVersion: "1.0.1",
+      latestVersion: "1.0.1",
+      hasUpdate: false,
+      releaseTitle: "CozyDesk v1.0.1",
+      releaseNotes: "浏览器预览模式不支持调用原生在线更新。",
+      publishedAt: null,
+      releaseUrl: "https://github.com/jinbilianshao99/CozyDesk/releases",
+      assetName: null,
+      assetUrl: null,
+      assetSize: null,
+      assetSha256: null,
+      source: "browser-preview",
+    };
+  }
+  return invoke<UpdateCheckResult>("check_for_updates", {
+    mirrorPrefix: mirrorPrefix?.trim() ? mirrorPrefix.trim() : null,
+  });
+}
+
+export async function downloadUpdateInstaller(params: {
+  version: string;
+  assetUrl: string;
+  assetName: string;
+  expectedSha256?: string | null;
+  mirrorPrefix?: string;
+}): Promise<DownloadedUpdateInfo> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Windows 桌面客户端中下载更新安装包");
+  }
+  return invoke<DownloadedUpdateInfo>("download_update_installer", {
+    version: params.version,
+    assetUrl: params.assetUrl,
+    assetName: params.assetName,
+    expectedSha256: params.expectedSha256 ?? null,
+    mirrorPrefix: params.mirrorPrefix?.trim() ? params.mirrorPrefix.trim() : null,
+  });
+}
+
+export async function cancelNativeUpdateDownload(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("cancel_update_download");
+}
+
+export async function installNativeDownloadedUpdate(): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Windows 桌面客户端中执行安装升级");
+  }
+  await invoke<void>("install_downloaded_update");
+}
+
+export async function openExternalRepoUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await invoke<void>("open_external_url", { url });
+}
+
+export async function subscribeOpenUpdates(
+  handler: () => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<void>(EVENT_OPEN_UPDATES, () => {
+    handler();
+  });
+}
+
+export async function subscribeUpdateDownloadProgress(
+  handler: (progress: UpdateDownloadProgress) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<UpdateDownloadProgress>(
+    EVENT_UPDATE_DOWNLOAD_PROGRESS,
+    (event) => {
+      handler(event.payload);
+    },
+  );
 }

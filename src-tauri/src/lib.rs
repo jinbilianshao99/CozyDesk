@@ -5,6 +5,7 @@ mod shortcuts;
 mod state;
 mod storage;
 mod tray;
+mod updater;
 mod wallpaper;
 mod win_desktop;
 
@@ -171,6 +172,12 @@ pub fn run() {
             commands::preview_history_backup,
             commands::pick_backup_folder,
             commands::apply_global_shortcuts,
+            commands::get_app_version,
+            commands::check_for_updates,
+            commands::download_update_installer,
+            commands::cancel_update_download,
+            commands::install_downloaded_update,
+            commands::open_external_url,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

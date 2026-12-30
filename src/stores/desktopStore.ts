@@ -1,8 +1,14 @@
 import { create } from "zustand";
+import { version as PACKAGE_VERSION } from "../../package.json";
 import {
   applyGlobalShortcuts,
+  cancelNativeUpdateDownload,
+  checkForAppUpdates,
+  downloadUpdateInstaller,
+  fetchAppVersion,
   fetchDesktopState,
   fetchFullscreenState,
+  installNativeDownloadedUpdate,
   isTauriRuntime,
   listBuiltinWallpapers,
   reapplyNativeDesktopBottom,
@@ -14,12 +20,17 @@ import {
   subscribeFullscreenState,
   subscribeOpenGuide,
   subscribeOpenSettings,
+  subscribeOpenUpdates,
   subscribeShortcutAction,
+  subscribeUpdateDownloadProgress,
   type BuiltinWallpaper,
   type DesktopModeState,
+  type DownloadedUpdateInfo,
   type ShortcutApplyResult,
   type ShortcutConfig,
   type ShortcutConflict,
+  type UpdateCheckResult,
+  type UpdateDownloadProgress,
 } from "../lib/desktopBridge";
 import type { TypographyTargetId } from "../lib/typographyTypes";
 import { useJournalStore } from "./journalStore";
@@ -27,7 +38,18 @@ import { useJournalStore } from "./journalStore";
 export type SettingsTabId = "wallpaper" | "typography" | "system" | "safety" | "care";
 export type QuickCaptureTab = "todo" | "memo";
 
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up-to-date"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "error";
+
 interface DesktopStore extends DesktopModeState {
+  appVersion: string;
   isTauri: boolean;
   isSyncing: boolean;
   isFullscreenPaused: boolean;
@@ -48,6 +70,12 @@ interface DesktopStore extends DesktopModeState {
   errorMessage: string | null;
   interactionCount: number;
   lastActionText: string;
+  updateStatus: UpdateStatus;
+  updateInfo: UpdateCheckResult | null;
+  updateProgress: UpdateDownloadProgress | null;
+  downloadedUpdate: DownloadedUpdateInfo | null;
+  updateError: string | null;
+  lastUpdateCheckAt: number | null;
   initSync: () => Promise<() => void>;
   refreshBuiltinWallpapers: () => Promise<BuiltinWallpaper[]>;
   toggleClickThrough: (enabled: boolean) => Promise<void>;
@@ -65,6 +93,13 @@ interface DesktopStore extends DesktopModeState {
   ) => void;
   setGuideOpen: (open: boolean) => void;
   reapplyDesktopBottom: () => Promise<void>;
+  checkForUpdates: (options?: {
+    silent?: boolean;
+  }) => Promise<UpdateCheckResult | null>;
+  startUpdateDownload: () => Promise<void>;
+  cancelUpdateDownload: () => Promise<void>;
+  installUpdateNow: () => Promise<void>;
+  dismissUpdateError: () => void;
   recordInteraction: (label: string) => void;
   clearError: () => void;
 }
@@ -80,6 +115,7 @@ function formatNow(): string {
 }
 
 export const useDesktopStore = create<DesktopStore>((set, get) => ({
+  appVersion: PACKAGE_VERSION,
   clickThrough: false,
   layoutLocked: true,
   particlesEnabled: true,
@@ -105,15 +141,23 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   errorMessage: null,
   interactionCount: 0,
   lastActionText: "已就绪",
+  updateStatus: "idle",
+  updateInfo: null,
+  updateProgress: null,
+  downloadedUpdate: null,
+  updateError: null,
+  lastUpdateCheckAt: null,
 
   initSync: async () => {
     set({ isSyncing: true, errorMessage: null, isTauri: isTauriRuntime() });
     try {
-      const [initial, isFullscreen] = await Promise.all([
+      const [initial, isFullscreen, version] = await Promise.all([
         fetchDesktopState(),
         fetchFullscreenState(),
+        fetchAppVersion(),
       ]);
       set({
+        appVersion: version,
         clickThrough: initial.clickThrough,
         layoutLocked: initial.layoutLocked,
         particlesEnabled: initial.particlesEnabled,
@@ -135,6 +179,8 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       unlistenSettings,
       unlistenGuide,
       unlistenShortcut,
+      unlistenUpdates,
+      unlistenProgress,
     ] = await Promise.all([
       subscribeDesktopState((next) => {
         set({
@@ -194,6 +240,42 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
           }));
         }
       }),
+      subscribeOpenUpdates(() => {
+        set({
+          settingsOpen: true,
+          guideOpen: false,
+          quickCaptureOpen: false,
+          settingsTab: "system",
+        });
+        const status = get().updateStatus;
+        if (
+          status !== "downloading" &&
+          status !== "verifying" &&
+          status !== "ready"
+        ) {
+          void get().checkForUpdates();
+        }
+      }),
+      subscribeUpdateDownloadProgress((progress) => {
+        set((state) => {
+          if (progress.status === "verifying") {
+            return { updateStatus: "verifying", updateProgress: progress };
+          }
+          if (progress.status === "ready") {
+            return { updateStatus: "ready", updateProgress: progress };
+          }
+          if (progress.status === "cancelled") {
+            return {
+              updateStatus: state.updateInfo?.hasUpdate ? "available" : "idle",
+              updateProgress: null,
+            };
+          }
+          if (progress.status === "downloading") {
+            return { updateStatus: "downloading", updateProgress: progress };
+          }
+          return { updateProgress: progress };
+        });
+      }),
     ]);
 
     return () => {
@@ -202,6 +284,8 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       unlistenSettings();
       unlistenGuide();
       unlistenShortcut();
+      unlistenUpdates();
+      unlistenProgress();
     };
   },
 
@@ -437,6 +521,146 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       set({ isSyncing: false });
     }
   },
+
+  checkForUpdates: async (options) => {
+    const silent = Boolean(options?.silent);
+    const currentStatus = get().updateStatus;
+    if (
+      currentStatus === "checking" ||
+      currentStatus === "downloading" ||
+      currentStatus === "verifying"
+    ) {
+      return get().updateInfo;
+    }
+
+    if (!silent) {
+      set({ updateStatus: "checking", updateError: null });
+    }
+
+    try {
+      const mirrorPrefix = useJournalStore.getState().updater.mirrorPrefix;
+      const result = await checkForAppUpdates(mirrorPrefix);
+      const prevDownloaded = get().downloadedUpdate;
+      const keepReady =
+        result.hasUpdate &&
+        prevDownloaded !== null &&
+        prevDownloaded.version === result.latestVersion;
+
+      set({
+        appVersion: result.currentVersion,
+        updateInfo: result,
+        lastUpdateCheckAt: Date.now(),
+        updateError: null,
+        updateStatus: keepReady
+          ? "ready"
+          : result.hasUpdate
+            ? "available"
+            : "up-to-date",
+        downloadedUpdate: keepReady ? prevDownloaded : null,
+      });
+
+      if (!silent) {
+        get().recordInteraction(
+          result.hasUpdate
+            ? `更新：发现新版本 v${result.latestVersion}`
+            : `更新：当前 v${result.currentVersion} 已是最新`,
+        );
+      }
+      return result;
+    } catch (error) {
+      if (!silent) {
+        set({
+          updateStatus: "error",
+          updateError: String(error),
+          lastUpdateCheckAt: Date.now(),
+        });
+      }
+      return null;
+    }
+  },
+
+  startUpdateDownload: async () => {
+    const info = get().updateInfo;
+    if (!info || !info.hasUpdate || !info.assetUrl || !info.assetName) {
+      set({
+        updateStatus: "error",
+        updateError:
+          "未找到可用的 Windows 安装包，请点击「浏览器打开下载页」手动获取",
+      });
+      return;
+    }
+
+    set({
+      updateStatus: "downloading",
+      updateError: null,
+      downloadedUpdate: null,
+      updateProgress: {
+        downloadedBytes: 0,
+        totalBytes: info.assetSize,
+        percent: 0,
+        speedBytesPerSec: 0,
+        status: "downloading",
+      },
+    });
+
+    try {
+      const mirrorPrefix = useJournalStore.getState().updater.mirrorPrefix;
+      const downloaded = await downloadUpdateInstaller({
+        version: info.latestVersion,
+        assetUrl: info.assetUrl,
+        assetName: info.assetName,
+        expectedSha256: info.assetSha256,
+        mirrorPrefix,
+      });
+      set({
+        updateStatus: "ready",
+        downloadedUpdate: downloaded,
+        updateError: null,
+      });
+      get().recordInteraction(`更新：v${downloaded.version} 下载并校验完成`);
+    } catch (error) {
+      const msg = String(error);
+      if (msg.includes("已取消下载")) {
+        set({
+          updateStatus: info.hasUpdate ? "available" : "idle",
+          updateProgress: null,
+          updateError: null,
+        });
+      } else {
+        set({
+          updateStatus: "error",
+          updateProgress: null,
+          updateError: msg,
+        });
+      }
+    }
+  },
+
+  cancelUpdateDownload: async () => {
+    try {
+      await cancelNativeUpdateDownload();
+    } catch {
+      // Ignore cancel race errors.
+    }
+  },
+
+  installUpdateNow: async () => {
+    try {
+      await useJournalStore.getState().flushSave();
+      await installNativeDownloadedUpdate();
+    } catch (error) {
+      set({
+        updateStatus: "error",
+        updateError: String(error),
+      });
+    }
+  },
+
+  dismissUpdateError: () =>
+    set((state) => ({
+      updateError: null,
+      updateStatus: state.updateInfo?.hasUpdate ? "available" : "idle",
+    })),
 
   recordInteraction: (label: string) => {
     set((state) => ({

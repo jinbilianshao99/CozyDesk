@@ -105,7 +105,14 @@ test("particles resume after hidden startup and release backing on hide", async 
   }, hidden);
   await page.waitForFunction(() => document.querySelector("canvas")?.width === 0);
   await setHidden(false);
-  await page.waitForFunction(() => document.querySelector("canvas")?.width === innerWidth);
+  await page.waitForFunction(() => {
+    const w = document.querySelector("canvas")?.width ?? 0;
+    const expected = Math.max(
+      1,
+      Math.round(innerWidth * Math.max(0.5, Math.min(0.75, 1440 / Math.max(innerWidth, innerHeight, 1)))),
+    );
+    return w === expected;
+  });
   await setHidden(true);
   await page.waitForFunction(() => document.querySelector("canvas")?.width === 0);
 });
@@ -1132,3 +1139,37 @@ test("focus countdown saves transitions only and survives a running restart",asy
   assert.equal(after.pomodoro.timer.phase,"break");
   assert.equal(after.pomodoro.timer.endsAt,null);
 });
+
+test("updater settings render version, save mirror prefix, and survive backup restore", async (t) => {
+  const page = await openDesktop(t, "{}", false, setupIpc);
+  await page.evaluate(() => {
+    window.testIpc.importData = {
+      ...window.testIpc.saved,
+      updater: {
+        autoCheck: false,
+        skippedVersion: "9.9.9",
+        mirrorPrefix: "https://hijack.example.com/",
+      },
+    };
+  });
+  const click = (name) => page.getByRole("button", { name, exact: true }).click();
+  await click("壁纸与设置");
+  await click("组件与系统");
+  await page.getByRole("heading", { name: "版本与在线更新" }).waitFor();
+  await page.getByRole("button", { name: /下载加速镜像/ }).click();
+  const mirrorInput = page.getByPlaceholder(/gh-proxy\.com/);
+  await mirrorInput.fill("https://mirror.example.com");
+  await click("保存");
+  await page.waitForFunction(
+    () => window.testIpc.saved?.updater?.mirrorPrefix === "https://mirror.example.com/",
+  );
+  await click("数据安全");
+  await click("导入 JSON 恢复");
+  await click("确认替换");
+  await page.waitForFunction(() => window.testIpc.calls.includes("restored"));
+  assert.equal(
+    await page.evaluate(() => window.testIpc.saved?.updater?.mirrorPrefix),
+    "https://mirror.example.com/",
+  );
+});
+

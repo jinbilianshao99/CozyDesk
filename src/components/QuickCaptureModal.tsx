@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   Bell,
   CalendarClock,
@@ -120,28 +119,20 @@ export const QuickCaptureModal = memo(function QuickCaptureModal() {
     setQuickCapture(false);
   };
 
+  if (!open) return null;
+
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.14 }}
-          onClick={() => setQuickCapture(false)}
-          className="fixed inset-0 z-[60] flex items-start justify-center pt-[16vh] p-4 bg-cozy-cocoa/25 backdrop-blur-[2px]"
-        >
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label="快速记录"
-            initial={{ opacity: 0, y: -12, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.97 }}
-            transition={{ type: "spring", stiffness: 360, damping: 28 }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[460px] rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-4 flex flex-col gap-3"
-          >
+    <div
+      onClick={() => setQuickCapture(false)}
+      className="cozy-fade-in fixed inset-0 z-[60] flex items-start justify-center pt-[16vh] p-4 bg-cozy-cocoa/25 backdrop-blur-[2px]"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="快速记录"
+        onClick={(e) => e.stopPropagation()}
+        className="cozy-modal-enter w-full max-w-[460px] rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-4 flex flex-col gap-3"
+      >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-xl bg-cozy-sakura/80 border border-cozy-border flex items-center justify-center">
@@ -370,9 +361,7 @@ export const QuickCaptureModal = memo(function QuickCaptureModal() {
                 </div>
               </div>
             )}
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   );
 });

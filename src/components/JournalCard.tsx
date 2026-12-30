@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { motion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 
 interface JournalCardProps {
@@ -63,11 +62,9 @@ export function JournalCard({
   const styles = ACCENT_MAP[accent];
 
   return (
-    <motion.section
-      initial={{ opacity: 0, y: 14, scale: 0.985 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.38, delay, ease: [0.22, 1, 0.36, 1] }}
-      className={`cozy-paper-card flex flex-col min-h-0 h-full overflow-visible ${cardClassName} ${
+    <section
+      style={delay > 0 ? { animationDelay: `${delay}s` } : undefined}
+      className={`cozy-paper-card cozy-card-enter flex flex-col min-h-0 h-full overflow-visible ${cardClassName} ${
         !layoutLocked ? "!border-dashed !border-cozy-peach" : ""
       }`}
     >
@@ -125,6 +122,6 @@ export function JournalCard({
       >
         {children}
       </div>
-    </motion.section>
+    </section>
   );
 }

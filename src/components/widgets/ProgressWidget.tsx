@@ -1,5 +1,4 @@
 import { memo, useCallback, useId, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { Check, Pencil, Plus, Target, Trash2, X } from "lucide-react";
 import { JournalCard } from "../JournalCard";
 import { TwinkleStarsSticker } from "../HandDrawnStickers";
@@ -50,12 +49,7 @@ const InteractiveStar = memo(function InteractiveStar({
   const isHalf = fillAmount >= 0.5 && fillAmount < 1;
 
   return (
-    <motion.div
-      initial={false}
-      className="relative w-5 h-5 shrink-0 select-none"
-      animate={{ scale: isFull ? [1, 1.2, 1] : isHalf ? [1, 1.12, 1] : 1 }}
-      transition={{ type: "spring", stiffness: 420, damping: 18 }}
-    >
+    <div className="relative w-5 h-5 shrink-0 select-none transition-transform duration-150 hover:scale-110 active:scale-95">
       <svg
         viewBox="0 0 24 24"
         className="w-5 h-5 pointer-events-none"
@@ -113,7 +107,7 @@ const InteractiveStar = memo(function InteractiveStar({
         title={`点击右侧设为 ${index} 星`}
         className="absolute inset-y-0 right-0 w-1/2 cursor-pointer"
       />
-    </motion.div>
+    </div>
   );
 });
 
@@ -134,12 +128,7 @@ const NewPlanForm = memo(function NewPlanForm({
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: "auto" }}
-      exit={{ opacity: 0, height: 0 }}
-      className="overflow-hidden shrink-0"
-    >
+    <div className="cozy-pop-enter overflow-hidden shrink-0">
       <div className="p-2 rounded-xl bg-cozy-beige/70 border border-dashed border-cozy-peach/65 flex flex-col gap-2 mb-1">
         <div className="flex items-center gap-1.5">
           <input
@@ -179,7 +168,7 @@ const NewPlanForm = memo(function NewPlanForm({
           ))}
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 });
 
@@ -230,14 +219,7 @@ const PlanRow = memo(function PlanRow({
   );
 
   return (
-    <motion.div
-      layout="position"
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.96 }}
-      transition={{ duration: 0.2 }}
-      className="group rounded-xl bg-cozy-beige/45 hover:bg-cozy-beige/80 border border-cozy-border/80 px-2.5 py-2 transition-colors"
-    >
+    <div className="group rounded-xl bg-cozy-beige/45 hover:bg-cozy-beige/80 border border-cozy-border/80 px-2.5 py-2 transition-colors">
       {isEditing ? (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-1.5">
@@ -336,7 +318,7 @@ const PlanRow = memo(function PlanRow({
           </div>
         </div>
       )}
-    </motion.div>
+    </div>
   );
 });
 
@@ -415,9 +397,7 @@ export const ProgressWidget = memo(function ProgressWidget() {
       }
     >
       {/* Inline New Plan Form */}
-      <AnimatePresence initial={false}>
-        {isAdding && <NewPlanForm onSubmit={handleAddSubmit} />}
-      </AnimatePresence>
+      {isAdding && <NewPlanForm onSubmit={handleAddSubmit} />}
 
       {/* Summary Progress Bar */}
       {plans.length > 0 && (
@@ -438,11 +418,9 @@ export const ProgressWidget = memo(function ProgressWidget() {
             </span>
           </div>
           <div className="h-2 rounded-full bg-cozy-paper border border-cozy-border/75 overflow-hidden">
-            <motion.div
-              initial={false}
-              animate={{ width: `${totalPercent}%` }}
-              transition={{ type: "spring", stiffness: 180, damping: 22 }}
-              className="h-full rounded-full bg-gradient-to-r from-cozy-peach to-cozy-star"
+            <div
+              style={{ width: `${totalPercent}%` }}
+              className="h-full rounded-full bg-gradient-to-r from-cozy-peach to-cozy-star transition-[width] duration-300 ease-out"
             />
           </div>
         </div>
@@ -455,17 +433,15 @@ export const ProgressWidget = memo(function ProgressWidget() {
             还没有计划项，点右上角“新增”开始打卡吧
           </div>
         ) : (
-          <AnimatePresence initial={false}>
-            {plans.map((item) => (
-              <PlanRow
-                key={item.id}
-                item={item}
-                onUpdate={handleUpdate}
-                onSetStars={handleSetStars}
-                onDelete={handleDelete}
-              />
-            ))}
-          </AnimatePresence>
+          plans.map((item) => (
+            <PlanRow
+              key={item.id}
+              item={item}
+              onUpdate={handleUpdate}
+              onSetStars={handleSetStars}
+              onDelete={handleDelete}
+            />
+          ))
         )}
       </div>
 

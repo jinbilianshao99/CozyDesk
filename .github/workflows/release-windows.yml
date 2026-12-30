@@ -41,11 +41,47 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TITLE: "CozyDesk v__VERSION__ — GitHub 零服务器在线更新、性能瘦身与 UI 体验升级"
+          RELEASE_NOTES: "在 v1.0.0 全部功能（搜索与周览、关爱提醒、数据安全中心、智能待办、自动壁纸与全局快捷键）基础上，新增基于 GitHub Releases 的零服务器在线更新（latest.json CDN 优先 + GitHub API 自动回退、SemVer 版本比对、流式进度下载、SHA-256 完整性校验、可选 HTTPS 加速镜像与一键覆盖升级，升级前自动刷新退出恢复点并完整保留手账数据）；同时全量移除 framer-motion 改用纯 CSS GPU 动画（大幅瘦身前端主包体积）、升级 Rust 全屏监听为 Condvar 零唤醒休眠、优化壁纸粒子画布自适应降采样与便签输入防抖，并在顶部状态栏与托盘新增新版本发现提示及月历本月打卡统计。完整变更见 CHANGELOG.md。"
         run: |
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TITLE="${RELEASE_TITLE/__VERSION__/${VERSION}}"
+          RELEASE_TITLE="$TITLE" RELEASE_VERSION="$VERSION" node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const version = process.env.RELEASE_VERSION;
+            const repo = process.env.GITHUB_REPOSITORY || "jinbilianshao99/CozyDesk";
+            const nsisName = `CozyDesk_${version}_x64-setup.exe`;
+            const msiName = `CozyDesk_${version}_x64_zh-CN.msi`;
+            const nsisPath = `src-tauri/target/release/bundle/nsis/${nsisName}`;
+            const msiPath = `src-tauri/target/release/bundle/msi/${msiName}`;
+            const sha256 = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+            const manifest = {
+              version,
+              tag: `v${version}`,
+              title: process.env.RELEASE_TITLE,
+              notes: process.env.RELEASE_NOTES,
+              pubDate: new Date().toISOString(),
+              releaseUrl: `https://github.com/${repo}/releases/tag/v${version}`,
+              installer: {
+                name: nsisName,
+                url: `https://github.com/${repo}/releases/download/v${version}/${nsisName}`,
+                size: fs.statSync(nsisPath).size,
+                sha256: sha256(nsisPath),
+              },
+              msi: {
+                name: msiName,
+                url: `https://github.com/${repo}/releases/download/v${version}/${msiName}`,
+                size: fs.statSync(msiPath).size,
+                sha256: sha256(msiPath),
+              },
+            };
+            fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
           gh release create "v${VERSION}" \
             "src-tauri/target/release/bundle/nsis/CozyDesk_${VERSION}_x64-setup.exe" \
             "src-tauri/target/release/bundle/msi/CozyDesk_${VERSION}_x64_zh-CN.msi" \
+            "latest.json" \
             --target "${{ github.sha }}" \
-            --title "CozyDesk v${VERSION} — 自定义字体配色、月历高亮与穿透提示优化" \
-            --notes "新增自定义字体颜色与月历高亮：支持 6 套一键场景配色、3 档柔光描边、全局及 7 模块独立字色覆盖、月历节假日/周末/节气/今日 6 项独立高亮与实时预览卡；升级为“背景透明、文字保持 100% 清晰”（0%–100% 透明度）；同时在使用教程与顶部栏强化穿透模式提示（开启穿透后需在右下角状态栏右键图标选择「关闭穿透模式」才可修改）。完整变更见 CHANGELOG.md。"
+            --title "${TITLE}" \
+            --notes "${RELEASE_NOTES}"

@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   CalendarDays,
   ChevronLeft,
@@ -181,21 +180,13 @@ const CalendarCheckInPopover = memo(function CalendarCheckInPopover({
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
-      className="cozy-opaque-popover absolute inset-0 z-30 flex items-center justify-center p-3 bg-cozy-paper/65 backdrop-blur-[2px] rounded-b-[16px]"
+    <div
+      className="cozy-opaque-popover cozy-fade-in absolute inset-0 z-30 flex items-center justify-center p-3 bg-cozy-paper/65 backdrop-blur-[2px] rounded-b-[16px]"
       onClick={onClose}
     >
-      <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 8 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 6 }}
-        transition={{ type: "spring", stiffness: 320, damping: 24 }}
+      <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[300px] rounded-[18px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-3.5 flex flex-col gap-3"
+        className="cozy-pop-enter w-full max-w-[300px] rounded-[18px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-3.5 flex flex-col gap-3"
       >
         <div className="flex items-center justify-between">
           <div>
@@ -302,8 +293,8 @@ const CalendarCheckInPopover = memo(function CalendarCheckInPopover({
             </button>
           </div>
         </div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 });
 
@@ -329,6 +320,15 @@ export const CalendarWidget = memo(function CalendarWidget() {
     [viewYear, viewMonth, today],
   );
   const rowCount = cells.length === 42 ? 6 : 5;
+
+  const monthCheckInCount = useMemo(() => {
+    const prefix = `${viewYear}-${String(viewMonth).padStart(2, "0")}-`;
+    let count = 0;
+    for (const key of Object.keys(calendarCheckIns)) {
+      if (key.startsWith(prefix)) count += 1;
+    }
+    return count;
+  }, [calendarCheckIns, viewYear, viewMonth]);
 
   useEffect(() => {
     if (!selectedCell) return;
@@ -434,9 +434,19 @@ export const CalendarWidget = memo(function CalendarWidget() {
             {ENGLISH_MONTHS[viewMonth - 1]}
           </span>
         </div>
-        <span className="font-display text-sm font-semibold text-cozy-cocoa/80 bg-cozy-beige px-2.5 py-0.5 rounded-full border border-cozy-border">
-          {viewYear}
-        </span>
+        <div className="flex items-center gap-1.5">
+          {monthCheckInCount > 0 && (
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cozy-sakura/70 border border-cozy-border text-[10px] font-medium text-cozy-cocoa"
+              title={`本月已打卡 ${monthCheckInCount} 天`}
+            >
+              本月打卡 {monthCheckInCount} 天
+            </span>
+          )}
+          <span className="font-display text-sm font-semibold text-cozy-cocoa/80 bg-cozy-beige px-2.5 py-0.5 rounded-full border border-cozy-border">
+            {viewYear}
+          </span>
+        </div>
       </div>
 
       {/* Weekday Header Strip */}
@@ -580,17 +590,15 @@ export const CalendarWidget = memo(function CalendarWidget() {
       </div>
 
       {/* Lightweight Check-In Popover Overlay */}
-      <AnimatePresence>
-        {selectedCell && (
-          <CalendarCheckInPopover
-            cell={selectedCell}
-            existing={calendarCheckIns[selectedCell.dateKey]}
-            onSave={handleSaveCheckIn}
-            onClear={handleClearCheckIn}
-            onClose={handleClosePopover}
-          />
-        )}
-      </AnimatePresence>
+      {selectedCell && (
+        <CalendarCheckInPopover
+          cell={selectedCell}
+          existing={calendarCheckIns[selectedCell.dateKey]}
+          onSave={handleSaveCheckIn}
+          onClear={handleClearCheckIn}
+          onClose={handleClosePopover}
+        />
+      )}
     </JournalCard>
   );
 });

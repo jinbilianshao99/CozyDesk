@@ -12,6 +12,7 @@ use crate::state::{
     apply_layout_locked, apply_particles_enabled, apply_wallpaper_state, apply_widgets_hidden,
     reapply_desktop_layers,
 };
+use crate::updater::{self, DownloadedUpdateInfo, UpdateCheckResult};
 use crate::wallpaper::{self, BuiltinWallpaper, ImportedWallpaper};
 use crate::win_desktop;
 use crate::{backup, shortcuts, storage, tray::QuitState};
@@ -421,4 +422,63 @@ pub async fn finish_quit(
     }
     app.exit(0);
     Ok(())
+}
+
+/// Returns the compile-time CozyDesk package version string.
+#[tauri::command]
+pub fn get_app_version() -> String {
+    updater::current_app_version().to_owned()
+}
+
+/// Checks GitHub Releases (`latest.json` CDN primary, REST API fallback) for a newer release
+/// and syncs the system tray menu hint if an update is available.
+#[tauri::command]
+pub async fn check_for_updates(
+    app: AppHandle,
+    mirror_prefix: Option<String>,
+) -> Result<UpdateCheckResult, DesktopError> {
+    let result = updater::check_for_updates(mirror_prefix).await?;
+    let hint = result.has_update.then_some(result.latest_version.as_str());
+    app.state::<AppState>().sync_tray_update_hint(hint);
+    Ok(result)
+}
+
+/// Downloads a verified release installer from GitHub Releases (or user-configured mirror)
+/// while emitting streaming progress events and checking SHA-256 integrity.
+#[tauri::command]
+pub async fn download_update_installer(
+    app: AppHandle,
+    version: String,
+    asset_url: String,
+    asset_name: String,
+    expected_sha256: Option<String>,
+    mirror_prefix: Option<String>,
+) -> Result<DownloadedUpdateInfo, DesktopError> {
+    updater::download_update_installer(
+        &app,
+        version,
+        asset_url,
+        asset_name,
+        expected_sha256,
+        mirror_prefix,
+    )
+    .await
+}
+
+/// Cancels an active update installer download if one is running.
+#[tauri::command]
+pub fn cancel_update_download(state: State<'_, AppState>) {
+    state.cancel_update_download();
+}
+
+/// Launches the previously downloaded & verified Windows installer and exits CozyDesk cleanly.
+#[tauri::command]
+pub fn install_downloaded_update(app: AppHandle) -> Result<(), DesktopError> {
+    updater::install_downloaded_update(&app)
+}
+
+/// Opens a validated CozyDesk GitHub Releases URL in the system default browser.
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), DesktopError> {
+    updater::open_external_url(&url)
 }

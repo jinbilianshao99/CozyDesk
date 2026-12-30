@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   Heart,
   BookOpen,
@@ -23,6 +22,7 @@ import { normalizeLoadedData } from "../stores/journalStore";
 import { DataSafetyPanel } from "./DataSafetyPanel";
 import { ShortcutSettingsPanel } from "./ShortcutSettingsPanel";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
+import { UpdateSettingsCard } from "./UpdateSettingsCard";
 import {
   exportStoreBackup,
   fetchAutostartEnabled,
@@ -203,6 +203,7 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
   );
   const isTauri = useDesktopStore((state) => state.isTauri);
   const recordInteraction = useDesktopStore((state) => state.recordInteraction);
+  const updateInfo = useDesktopStore((state) => state.updateInfo);
 
   const wallpaper = useJournalStore((state) => state.wallpaper);
   const updateWallpaper = useJournalStore((state) => state.updateWallpaper);
@@ -213,6 +214,12 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
   const resetLayouts = useJournalStore((state) => state.resetLayouts);
   const quote = useJournalStore((state) => state.quote);
   const updateQuote = useJournalStore((state) => state.updateQuote);
+  const skippedVersion = useJournalStore(
+    (state) => state.updater.skippedVersion,
+  );
+  const hasUnskippedUpdate = Boolean(
+    updateInfo?.hasUpdate && skippedVersion !== updateInfo.latestVersion,
+  );
   const flushSave = useJournalStore((state) => state.flushSave);
   const exportCurrentData = useJournalStore((state) => state.exportCurrentData);
   const applyImportedBackup = useJournalStore(
@@ -465,21 +472,13 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
+    <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cozy-cocoa/25 backdrop-blur-[3px]"
+      className="cozy-fade-in fixed inset-0 z-50 flex items-center justify-center p-4 bg-cozy-cocoa/25 backdrop-blur-[3px]"
     >
-      <motion.div
-        initial={{ opacity: 0, y: 12, scale: 0.96 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 8, scale: 0.97 }}
-        transition={{ type: "spring", stiffness: 320, damping: 26 }}
+      <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[640px] max-h-[88vh] overflow-y-auto rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-border shadow-journal p-5 flex flex-col gap-4"
+        className="cozy-modal-enter w-full max-w-[640px] max-h-[88vh] overflow-y-auto rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-border shadow-journal p-5 flex flex-col gap-4"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-cozy-border/80 pb-3">
@@ -492,7 +491,7 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
                 壁纸与外观设置
               </h2>
               <p className="text-[11px] text-cozy-latte">
-                主题壁纸、自定义字色、节假日高亮、小组件与备份
+                主题壁纸、自定义字色、节假日高亮、小组件与在线更新
               </p>
             </div>
           </div>
@@ -523,12 +522,13 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
           ).map((tab) => {
             const Icon = tab.icon;
             const active = settingsTab === tab.id;
+            const showUpdateDot = tab.id === "system" && hasUnskippedUpdate;
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setSettingsTab(tab.id)}
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`relative inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                   active
                     ? "bg-cozy-peach text-cozy-paper shadow-journal-sm"
                     : "text-cozy-latte hover:text-cozy-cocoa hover:bg-cozy-paper/60"
@@ -536,6 +536,14 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
+                {showUpdateDot && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      active ? "bg-cozy-paper" : "bg-cozy-coral animate-pulse"
+                    }`}
+                    aria-label="有可用更新"
+                  />
+                )}
               </button>
             );
           })}
@@ -894,8 +902,11 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
 
         {settingsTab === "system" && (
           <>
+            {/* Online Updates via GitHub Releases */}
+            <UpdateSettingsCard />
+
             {/* Section 3: Core & Optional Mini Widgets */}
-            <section className="space-y-2">
+            <section className="space-y-2 border-t border-cozy-border/70 pt-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-cozy-cocoa inline-flex items-center gap-1.5">
                   <LayoutGrid className="w-3.5 h-3.5 text-cozy-sky" />
@@ -1061,8 +1072,8 @@ function SettingsModalContent({ onClose }: { onClose: () => void }) {
             </>
           )}
         </dialog>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }
 
@@ -1071,9 +1082,5 @@ export function SettingsModal() {
   const setSettingsOpen = useDesktopStore((state) => state.setSettingsOpen);
   const handleClose = useCallback(() => setSettingsOpen(false), [setSettingsOpen]);
 
-  return (
-    <AnimatePresence>
-      {settingsOpen && <SettingsModalContent onClose={handleClose} />}
-    </AnimatePresence>
-  );
+  return settingsOpen ? <SettingsModalContent onClose={handleClose} /> : null;
 }

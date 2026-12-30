@@ -1,5 +1,4 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { CalendarHeart, Plus, Trash2, X } from "lucide-react";
 import { JournalCard } from "../JournalCard";
 import { useLocalDay } from "../../lib/localDay";
@@ -61,12 +60,7 @@ const CountdownAddForm = memo(function CountdownAddForm({
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: "auto" }}
-      exit={{ opacity: 0, height: 0 }}
-      className="overflow-hidden shrink-0"
-    >
+    <div className="cozy-pop-enter overflow-hidden shrink-0">
       <div className="p-2 rounded-xl bg-cozy-beige/70 border border-dashed border-cozy-peach/65 flex flex-col gap-1.5 mb-1">
         <input
           type="text"
@@ -110,7 +104,7 @@ const CountdownAddForm = memo(function CountdownAddForm({
           ))}
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 });
 
@@ -176,9 +170,7 @@ export const CountdownWidget = memo(function CountdownWidget() {
       }
     >
       {/* Inline add form */}
-      <AnimatePresence initial={false}>
-        {isAdding && <CountdownAddForm onAdd={handleAdd} />}
-      </AnimatePresence>
+      {isAdding && <CountdownAddForm onAdd={handleAdd} />}
 
       {/* Tear-off Hero Calendar Sheet */}
       {hero ? (

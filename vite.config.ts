@@ -33,13 +33,6 @@ export default defineConfig(() => ({
           ) {
             return "vendor-widgets";
           }
-          if (
-            id.includes("/node_modules/framer-motion/") ||
-            id.includes("/node_modules/motion-dom/") ||
-            id.includes("/node_modules/motion-utils/")
-          ) {
-            return "vendor-motion";
-          }
           if (id.includes("/node_modules/lunar-javascript/")) {
             return "vendor-lunar";
           }

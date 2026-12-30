@@ -234,6 +234,12 @@ export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_UNDO_STEPS = 40;
 const COALESCE_WINDOW_MS = 1200;
 
+export interface UpdaterSettings {
+  autoCheck: boolean;
+  skippedVersion: string | null;
+  mirrorPrefix: string;
+}
+
 export interface JournalStoreData {
   version: 1;
   calendarCheckIns: Record<string, CalendarCheckIn>;
@@ -247,6 +253,7 @@ export interface JournalStoreData {
   pomodoro: PomodoroSettings;
   countdowns: CountdownItem[];
   typography: TypographySettings;
+  updater: UpdaterSettings;
   onboardingCompleted: boolean;
   trash: TrashItem[];
   careReminders: CareSettings;
@@ -567,6 +574,11 @@ export function createDefaultData(): JournalStoreData {
     },
     countdowns: createDefaultCountdowns(),
     typography: createDefaultTypographySettings(),
+    updater: {
+      autoCheck: true,
+      skippedVersion: null,
+      mirrorPrefix: "",
+    },
     onboardingCompleted: false,
     trash: [],
     careReminders: normalizeCare(),
@@ -581,6 +593,26 @@ export function createDefaultData(): JournalStoreData {
     },
     scheduleItems: [],
   };
+}
+
+function normalizeUpdater(raw: unknown): UpdaterSettings {
+  if (!raw || typeof raw !== "object") {
+    return { autoCheck: true, skippedVersion: null, mirrorPrefix: "" };
+  }
+  const obj = raw as Record<string, unknown>;
+  const autoCheck = typeof obj.autoCheck === "boolean" ? obj.autoCheck : true;
+  const skippedVersion =
+    typeof obj.skippedVersion === "string" && obj.skippedVersion.trim()
+      ? obj.skippedVersion.trim()
+      : null;
+  const rawMirror =
+    typeof obj.mirrorPrefix === "string" ? obj.mirrorPrefix.trim() : "";
+  const mirrorPrefix = rawMirror.startsWith("https://")
+    ? rawMirror.endsWith("/")
+      ? rawMirror
+      : `${rawMirror}/`
+    : "";
+  return { autoCheck, skippedVersion, mirrorPrefix };
 }
 
 function normalizeLayoutMap(raw: unknown): Record<WidgetId, WidgetLayout> | null {
@@ -995,6 +1027,7 @@ export function normalizeLoadedData(raw: unknown): JournalStoreData {
     pomodoro: normalizePomodoro(obj.pomodoro),
     countdowns: normalizeCountdowns(obj.countdowns),
     typography: normalizeTypography(obj.typography),
+    updater: normalizeUpdater(obj.updater),
     onboardingCompleted:
       typeof obj.onboardingCompleted === "boolean"
         ? obj.onboardingCompleted
@@ -1047,6 +1080,20 @@ let hydration: Promise<void> | null = null;
 let needsAnotherPersist = false;
 let activePersistPromise: Promise<void> | null = null;
 let activeRestore: Promise<void> | null = null;
+const draftFlushers = new Set<() => void>();
+
+export function registerDraftFlusher(flusher: () => void): () => void {
+  draftFlushers.add(flusher);
+  return () => {
+    draftFlushers.delete(flusher);
+  };
+}
+
+function flushPendingDrafts(): void {
+  for (const flusher of Array.from(draftFlushers)) {
+    flusher();
+  }
+}
 
 interface JournalStore extends JournalStoreData {
   hydrated: boolean;
@@ -1168,6 +1215,7 @@ interface JournalStore extends JournalStoreData {
   ) => void;
   resetAllTypography: () => void;
 
+  updateUpdaterSettings: (patch: Partial<UpdaterSettings>) => void;
   setOnboardingCompleted: (completed: boolean) => void;
 }
 
@@ -1185,6 +1233,7 @@ function pickData(state: JournalStore): JournalStoreData {
     pomodoro: state.pomodoro,
     countdowns: state.countdowns,
     typography: state.typography,
+    updater: state.updater,
     onboardingCompleted: state.onboardingCompleted,
     trash: state.trash,
     careReminders: state.careReminders,
@@ -1346,26 +1395,32 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     flushSave: async () => {
+      flushPendingDrafts();
       // A failed restore leaves the current journal intact. Its caller shows
       // the import error, while quit still needs to flush the current journal.
       if (activeRestore) await activeRestore.catch(() => undefined);
       await drainWrites();
     },
 
-    exportCurrentData: () => pickData(get()),
+    exportCurrentData: () => {
+      flushPendingDrafts();
+      return pickData(get());
+    },
 
     applyImportedBackup: async (raw) => {
       if (activeRestore) throw new Error("正在恢复另一份备份");
+      flushPendingDrafts();
       const normalized = normalizeLoadedData(raw);
       activeRestore = (async () => {
         await drainWrites();
         if (!get().hydrated || get().saveStatus === "error") {
           throw new Error("当前手账尚未保存，已取消恢复");
         }
-        // The backup cannot choose local write destinations or OS hotkeys.
+        // The backup cannot choose local write destinations, OS hotkeys, or update mirrors.
         normalized.backupConfig = get().backupConfig;
         normalized.shortcuts = get().shortcuts;
         normalized.careReminders = get().careReminders;
+        normalized.updater = get().updater;
         delete normalized.pomodoro.timer;
         await restoreStoreBackup(normalized);
         resetHistory();
@@ -1388,6 +1443,7 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     },
 
     undo: () => {
+      flushPendingDrafts();
       const prev = undoStack.pop();
       if (!prev) return;
       lastCoalesceKey = null;
@@ -2471,6 +2527,25 @@ export const useJournalStore = create<JournalStore>((set, get) => {
         if (isSameTypography(state.typography, next)) return state;
         changed = true;
         return { typography: next };
+      });
+      if (changed) {
+        scheduleSave();
+      }
+    },
+
+    updateUpdaterSettings: (patch) => {
+      let changed = false;
+      set((state) => {
+        const next = normalizeUpdater({ ...state.updater, ...patch });
+        if (
+          next.autoCheck === state.updater.autoCheck &&
+          next.skippedVersion === state.updater.skippedVersion &&
+          next.mirrorPrefix === state.updater.mirrorPrefix
+        ) {
+          return state;
+        }
+        changed = true;
+        return { updater: next };
       });
       if (changed) {
         scheduleSave();

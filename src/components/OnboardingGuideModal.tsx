@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   BookOpen,
   CalendarDays,
@@ -7,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CloudDownload,
   Coffee,
   EyeOff,
   HelpCircle,
@@ -61,7 +61,7 @@ const STEP_META: ReadonlyArray<{
   { title: "四大核心手账卡片演示", short: "卡片" },
   { title: "每日语录与自由拖拽排版", short: "排版" },
   { title: "动态壁纸库与隐藏治愈小组件", short: "壁纸" },
-  { title: "系统托盘、自启与数据安全", short: "收尾" },
+  { title: "托盘、在线更新与数据安全", short: "收尾" },
 ];
 
 const CORE_DEMO_TABS: ReadonlyArray<{
@@ -158,11 +158,11 @@ const REFERENCE_GROUPS: ReadonlyArray<{
     items: [
       {
         name: "月历（CalendarWidget）",
-        desc: "支持农历、节气、法定节假日「休/班」角标，单击任意日期即可贴上印章与备忘。",
+        desc: "支持农历、节气、法定节假日「休/班」角标，跨零点自动刷新「今日」，单击任意日期贴印章与备忘，并统计本月打卡天数。",
       },
       {
         name: "待办清单（TodoWidget）",
-        desc: "分「今日 / 长期」双标签，回车快速添加，勾选后划上删除线并自动沉底。",
+        desc: "分「今日 / 长期」双标签，回车快速添加，双击事项即可原地编辑，勾选自动沉底并支持一键清理已完成。",
       },
       {
         name: "计划进度（ProgressWidget）",
@@ -170,11 +170,11 @@ const REFERENCE_GROUPS: ReadonlyArray<{
       },
       {
         name: "便利贴备忘（MemoWidget）",
-        desc: "多便签切换与并排对比，奶油白/樱花粉/薄荷绿三色纸张，失焦自动保存。",
+        desc: "多便签切换与并排对比，奶油白/樱花粉/薄荷绿三色纸张，打字顺滑防抖、失焦自动保存。",
       },
       {
         name: "拓展：热可可番茄钟 & 重要倒数日",
-        desc: "默认收纳在「壁纸与设置」中，按需开启。番茄钟结束时自动发送柔和系统通知。",
+        desc: "默认收纳在「壁纸与设置」中，按需开启。番茄钟结束时自动发送柔和系统通知，倒数日跨日自动刷新天数。",
       },
     ],
   },
@@ -205,7 +205,7 @@ const REFERENCE_GROUPS: ReadonlyArray<{
     ],
   },
   {
-    title: "排版、托盘与备份",
+    title: "排版、托盘、更新与备份",
     icon: ShieldCheck,
     items: [
       {
@@ -214,7 +214,11 @@ const REFERENCE_GROUPS: ReadonlyArray<{
       },
       {
         name: "系统托盘菜单",
-        desc: "右键右下角托盘图标可关闭穿透模式、解锁排版、开关粒子、打开设置/教程或退出应用。",
+        desc: "右键右下角托盘图标可关闭穿透模式、解锁排版、开关粒子、检查更新、打开设置/教程或退出应用。",
+      },
+      {
+        name: "GitHub Releases 在线更新",
+        desc: "无需自建服务器，启动静默检查新版本；支持 SHA-256 完整性校验、可选 HTTPS 国内加速镜像与一键覆盖升级，手账数据完整保留。",
       },
       {
         name: "开机自启与 JSON 备份",
@@ -231,7 +235,11 @@ const FAQ_LIST: ReadonlyArray<{ q: string; a: string }> = [
   },
   {
     q: "开启穿透后，桌面的按钮和选项都无法选中，怎么恢复修改？",
-    a: "开启穿透（透视）后，整个桌面手账层会忽略鼠标点击，所有选项都无法直接选中。请在 Windows 屏幕右下角任务栏状态栏（系统托盘，若折叠请先点击「^」向上箭头）找到 CozyDesk 图标，鼠标右键点击并选择「关闭穿透模式」后才可继续修改（右键直接选择「壁纸与外观设置」或「使用教程与功能介绍」也会自动帮您关闭穿透）。",
+    a: "开启穿透（透视）后，整个桌面手账层会忽略鼠标点击，所有选项都无法直接选中。请在 Windows 屏幕右下角任务栏状态栏（系统托盘，若折叠请先点击「^」向上箭头）找到 CozyDesk 图标，鼠标右键点击并选择「关闭穿透模式」后才可继续修改（右键直接选择「壁纸与外观设置」、「检查更新」或「使用教程与功能介绍」也会自动帮您关闭穿透）。",
+  },
+  {
+    q: "如何在线更新到最新版本？更新会覆盖我的手账记录吗？",
+    a: "CozyDesk 会直接通过 GitHub Releases 检查新版本（也可在「壁纸与设置 → 组件与系统」或右键托盘「检查更新」手动触发）。下载安装包后会自动执行 SHA-256 哈希校验并一键覆盖升级；您的全部打卡、待办、计划、便签与配色保存在 %APPDATA%\\CozyDesk\\store.json，覆盖升级不会丢失数据。若国内直连较慢，可在更新面板配置 HTTPS 加速镜像前缀，或点「浏览器打开下载页」手动下载。",
   },
   {
     q: "壁纸色调与模块字色相近，或调低透明度后文字不够显眼怎么办？",
@@ -551,13 +559,9 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
     : 0;
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
+    <div
       onClick={onClose}
-      className="fixed inset-0 z-50"
+      className="cozy-fade-in fixed inset-0 z-50"
     >
       {/* Translucent warm-cocoa overlay with optional live spotlight cutout */}
       {spotlightRect ? (
@@ -599,14 +603,10 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
 
       {/* Modal Card Wrapper */}
       <div className={isCentered ? `fixed ${cardAnchorClass}` : cardAnchorClass}>
-        <motion.div
+        <div
           key={isCentered ? "centered" : "anchored"}
-          initial={{ opacity: 0, y: 12, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 8, scale: 0.97 }}
-          transition={{ type: "spring", stiffness: 320, damping: 26 }}
           onClick={(e) => e.stopPropagation()}
-          className={`w-full ${
+          className={`cozy-modal-enter w-full ${
             isCentered ? "max-w-[660px]" : ""
           } max-h-[82vh] overflow-y-auto rounded-[20px] bg-cozy-paper border-[1.5px] border-cozy-border shadow-journal p-5 flex flex-col gap-4`}
         >
@@ -1158,16 +1158,25 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
                 {step === 5 && (
                   <>
                     <p className="text-[13px]">
-                      准备就绪！最后记住这三个小贴士，用起来更安心：
+                      准备就绪！最后记住这四个小贴士，用起来更安心：
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="rounded-xl bg-cozy-beige/45 border border-cozy-border p-3 space-y-1">
                         <div className="font-semibold flex items-center gap-1.5">
                           <Layers className="w-3.5 h-3.5 text-cozy-peach" />
                           系统托盘
                         </div>
                         <p className="text-[11px] text-cozy-latte">
-                          开启穿透后若无法选中桌面选项，请右键状态栏右下角 CozyDesk 图标选择「关闭穿透模式」；也可由此解锁排版或退出应用。
+                          开启穿透后若无法选中桌面选项，请右键状态栏右下角 CozyDesk 图标选择「关闭穿透模式」；也可由此检查更新、解锁排版或退出应用。
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-cozy-beige/45 border border-cozy-border p-3 space-y-1">
+                        <div className="font-semibold flex items-center gap-1.5">
+                          <CloudDownload className="w-3.5 h-3.5 text-cozy-coral" />
+                          在线更新（GitHub）
+                        </div>
+                        <p className="text-[11px] text-cozy-latte">
+                          前往「壁纸与设置 → 组件与系统」可一键检查与下载 GitHub Releases 新版本（含 SHA-256 校验与可选镜像），升级不丢手账数据。
                         </p>
                       </div>
                       <div className="rounded-xl bg-cozy-beige/45 border border-cozy-border p-3 space-y-1">
@@ -1176,7 +1185,7 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
                           开机自动启动
                         </div>
                         <p className="text-[11px] text-cozy-latte">
-                          可在「壁纸与设置 → 系统与数据备份」中一键开启或关闭登录自启。
+                          可在「壁纸与设置 → 组件与系统」中一键开启或关闭登录自启。
                         </p>
                       </div>
                       <div className="rounded-xl bg-cozy-beige/45 border border-cozy-border p-3 space-y-1">
@@ -1321,9 +1330,9 @@ const OnboardingGuideContent = memo(function OnboardingGuideContent({
               </div>
             </div>
           )}
-        </motion.div>
+        </div>
       </div>
-    </motion.div>
+    </div>
   );
 });
 
@@ -1339,9 +1348,6 @@ export function OnboardingGuideModal() {
     setGuideOpen(false);
   }, [setOnboardingCompleted, setGuideOpen]);
 
-  return (
-    <AnimatePresence>
-      {guideOpen && <OnboardingGuideContent onClose={handleClose} />}
-    </AnimatePresence>
-  );
+  if (!guideOpen) return null;
+  return <OnboardingGuideContent onClose={handleClose} />;
 }

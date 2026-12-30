@@ -1,13 +1,16 @@
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Columns2, NotebookPen, Plus, Trash2 } from "lucide-react";
 import { JournalCard } from "../JournalCard";
 import { SnowflakeSticker } from "../HandDrawnStickers";
 import { useDesktopStore } from "../../stores/desktopStore";
 import {
+  registerDraftFlusher,
   useJournalStore,
   type MemoNote,
   type MemoPaperTheme,
 } from "../../stores/journalStore";
+
+const MEMO_TYPING_SYNC_MS = 180;
 
 const THEME_META: Record<
   MemoPaperTheme,
@@ -63,6 +66,82 @@ const StickyNotePane = memo(function StickyNotePane({
   onBlurFlush: () => void;
 }) {
   const theme = THEME_META[note.theme];
+  const [draftTitle, setDraftTitle] = useState(note.title);
+  const [draftContent, setDraftContent] = useState(note.content);
+
+  const pendingPatchRef = useRef<Partial<Pick<MemoNote, "title" | "content">> | null>(
+    null,
+  );
+  const syncTimerRef = useRef<number | null>(null);
+  const lastSyncedTitleRef = useRef(note.title);
+  const lastSyncedContentRef = useRef(note.content);
+  const latestRef = useRef({ id: note.id, onUpdate });
+  latestRef.current = { id: note.id, onUpdate };
+
+  const flushDraft = useCallback(() => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const pending = pendingPatchRef.current;
+    if (!pending) return;
+    pendingPatchRef.current = null;
+    if (pending.title !== undefined) {
+      lastSyncedTitleRef.current = pending.title;
+    }
+    if (pending.content !== undefined) {
+      lastSyncedContentRef.current = pending.content;
+    }
+    latestRef.current.onUpdate(latestRef.current.id, pending);
+  }, []);
+
+  const scheduleDraftSync = useCallback(
+    (patch: Partial<Pick<MemoNote, "title" | "content">>) => {
+      pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+      syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
+        flushDraft();
+      }, MEMO_TYPING_SYNC_MS);
+    },
+    [flushDraft],
+  );
+
+  // Reflect external store changes (e.g. undo/redo or JSON backup restore) when no local edit is pending.
+  useEffect(() => {
+    if (
+      note.title !== lastSyncedTitleRef.current &&
+      pendingPatchRef.current?.title === undefined
+    ) {
+      lastSyncedTitleRef.current = note.title;
+      setDraftTitle(note.title);
+    }
+  }, [note.title]);
+
+  useEffect(() => {
+    if (
+      note.content !== lastSyncedContentRef.current &&
+      pendingPatchRef.current?.content === undefined
+    ) {
+      lastSyncedContentRef.current = note.content;
+      setDraftContent(note.content);
+    }
+  }, [note.content]);
+
+  useEffect(() => {
+    const unregister = registerDraftFlusher(flushDraft);
+    return () => {
+      unregister();
+      flushDraft();
+    };
+  }, [flushDraft]);
+
+  const handleFieldBlur = () => {
+    flushDraft();
+    onBlurFlush();
+  };
 
   return (
     <div
@@ -79,9 +158,13 @@ const StickyNotePane = memo(function StickyNotePane({
         <input
           type="text"
           maxLength={20}
-          value={note.title}
-          onChange={(e) => onUpdate(note.id, { title: e.target.value })}
-          onBlur={onBlurFlush}
+          value={draftTitle}
+          onChange={(e) => {
+            const nextTitle = e.target.value;
+            setDraftTitle(nextTitle);
+            scheduleDraftSync({ title: nextTitle });
+          }}
+          onBlur={handleFieldBlur}
           aria-label="便签标题"
           placeholder="便签标题..."
           className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-cozy-cocoa placeholder:text-cozy-latte/75 focus:outline-none border-b border-transparent focus:border-cozy-peach/60 pb-0.5 select-text"
@@ -105,7 +188,14 @@ const StickyNotePane = memo(function StickyNotePane({
           {canDelete && (
             <button
               type="button"
-              onClick={() => onDelete(note.id)}
+              onClick={() => {
+                if (syncTimerRef.current !== null) {
+                  window.clearTimeout(syncTimerRef.current);
+                  syncTimerRef.current = null;
+                }
+                pendingPatchRef.current = null;
+                onDelete(note.id);
+              }}
               aria-label="删除便签"
               className="ml-0.5 w-4 h-4 rounded-md hover:bg-cozy-coral/15 text-cozy-latte hover:text-cozy-coral flex items-center justify-center"
             >
@@ -117,9 +207,13 @@ const StickyNotePane = memo(function StickyNotePane({
 
       {/* Editable Content */}
       <textarea
-        value={note.content}
-        onChange={(e) => onUpdate(note.id, { content: e.target.value })}
-        onBlur={onBlurFlush}
+        value={draftContent}
+        onChange={(e) => {
+          const nextContent = e.target.value;
+          setDraftContent(nextContent);
+          scheduleDraftSync({ content: nextContent });
+        }}
+        onBlur={handleFieldBlur}
         aria-label="便签正文"
         placeholder="单击这里写下你的小想法..."
         className={`flex-1 min-h-[72px] w-full resize-none bg-transparent cozy-lined-paper text-xs text-cozy-cocoa placeholder:text-cozy-latte/70 focus:outline-none select-text ${

@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::error::DesktopError;
 use crate::tray::TrayMenuHandles;
+use crate::updater::VerifiedUpdateInstaller;
 use crate::win_desktop;
 
 /// Event emitted to the frontend whenever desktop interaction modes change.
@@ -21,6 +22,9 @@ pub const EVENT_OPEN_SETTINGS: &str = "open-settings-panel";
 
 /// Event emitted when the user opens the onboarding guide from the system tray.
 pub const EVENT_OPEN_GUIDE: &str = "open-guide-panel";
+
+/// Event emitted when the user clicks "Check for Updates" from the system tray.
+pub const EVENT_OPEN_UPDATES: &str = "open-updates-panel";
 
 /// Event emitted to the dedicated `wallpaper` window when wallpaper settings change.
 pub const EVENT_WALLPAPER_CHANGED: &str = "wallpaper-changed";
@@ -73,6 +77,26 @@ pub fn is_wallpaper_mode_transparent(wallpaper: Option<&Value>) -> bool {
         .and_then(|v| v.get("mode"))
         .and_then(Value::as_str)
         == Some("transparent")
+}
+
+/// Returns `true` when the persisted/synced wallpaper JSON selects an active video wallpaper.
+pub fn is_wallpaper_mode_video(wallpaper: Option<&Value>) -> bool {
+    let Some(wp) = wallpaper else {
+        return false;
+    };
+    match wp.get("mode").and_then(Value::as_str) {
+        Some("builtin") => wp.get("builtinType").and_then(Value::as_str) == Some("video"),
+        Some("custom") => wp.get("customKind").and_then(Value::as_str) == Some("video"),
+        _ => false,
+    }
+}
+
+/// Returns `true` when `pauseOnFullscreen` is enabled (defaults to `true` when omitted).
+pub fn is_pause_on_fullscreen_enabled(wallpaper: Option<&Value>) -> bool {
+    wallpaper
+        .and_then(|v| v.get("pauseOnFullscreen"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 /// Returns `true` when `(px, py)` falls within any interactive rectangle.
@@ -136,20 +160,37 @@ pub struct FullscreenStatePayload {
     pub is_fullscreen: bool,
 }
 
+/// RAII guard that releases the concurrent-download lock on drop.
+pub struct UpdateDownloadGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for UpdateDownloadGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
 /// Shared application state managed by Tauri.
 pub struct AppState {
     modes: Mutex<DesktopModeState>,
     tray: Mutex<Option<TrayMenuHandles>>,
     wallpaper_state: Mutex<Option<Value>>,
     wallpaper_transparent: AtomicBool,
+    wallpaper_is_video: AtomicBool,
+    pause_on_fullscreen: AtomicBool,
     interactive_regions: Mutex<InteractiveHitConfig>,
     fullscreen_occluded: AtomicBool,
+    fullscreen_wake: (Mutex<u64>, Condvar),
     native_click_through_active: AtomicBool,
     hit_state_version: AtomicU64,
     cursor_wake: (Mutex<u64>, Condvar),
     shutdown: AtomicBool,
     initial_store_cache: Mutex<Option<Value>>,
     store_io_lock: Arc<Mutex<()>>,
+    update_downloading: Arc<AtomicBool>,
+    update_cancel: Arc<AtomicBool>,
+    verified_update_installer: Mutex<Option<VerifiedUpdateInstaller>>,
 }
 
 impl Default for AppState {
@@ -159,14 +200,20 @@ impl Default for AppState {
             tray: Mutex::new(None),
             wallpaper_state: Mutex::new(None),
             wallpaper_transparent: AtomicBool::new(false),
+            wallpaper_is_video: AtomicBool::new(false),
+            pause_on_fullscreen: AtomicBool::new(true),
             interactive_regions: Mutex::new(InteractiveHitConfig::default()),
             fullscreen_occluded: AtomicBool::new(false),
+            fullscreen_wake: (Mutex::new(0), Condvar::new()),
             native_click_through_active: AtomicBool::new(false),
             hit_state_version: AtomicU64::new(0),
             cursor_wake: (Mutex::new(0), Condvar::new()),
             shutdown: AtomicBool::new(false),
             initial_store_cache: Mutex::new(None),
             store_io_lock: Arc::new(Mutex::new(())),
+            update_downloading: Arc::new(AtomicBool::new(false)),
+            update_cancel: Arc::new(AtomicBool::new(false)),
+            verified_update_installer: Mutex::new(None),
         }
     }
 }
@@ -202,7 +249,9 @@ impl AppState {
 
     pub fn signal_shutdown(&self) {
         self.shutdown.store(true, Ordering::Relaxed);
+        self.update_cancel.store(true, Ordering::Relaxed);
         self.notify_cursor_watcher();
+        self.notify_fullscreen_watcher();
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -221,6 +270,26 @@ impl AppState {
         }
     }
 
+    pub fn notify_fullscreen_watcher(&self) {
+        let (lock, cvar) = &self.fullscreen_wake;
+        if let Ok(mut seq) = lock.lock() {
+            *seq = seq.wrapping_add(1);
+            cvar.notify_all();
+        }
+    }
+
+    /// Returns `true` only when fullscreen polling is needed (auto-sleep enabled and
+    /// at least one of ambient particles or video wallpaper is active).
+    pub fn fullscreen_watch_needed(&self) -> bool {
+        if !self.pause_on_fullscreen.load(Ordering::Relaxed) {
+            return false;
+        }
+        if self.wallpaper_is_video.load(Ordering::Relaxed) {
+            return true;
+        }
+        self.snapshot().map(|m| m.particles_enabled).unwrap_or(true)
+    }
+
     pub fn get_wallpaper_state(&self) -> Result<Option<Value>, DesktopError> {
         self.wallpaper_state
             .lock()
@@ -233,18 +302,29 @@ impl AppState {
         #[cfg(windows)]
         win_desktop::set_wallpaper_span(wallpaper["spanMonitors"].as_bool().unwrap_or(false));
         let is_transparent = is_wallpaper_mode_transparent(Some(&wallpaper));
-        let changed = {
+        let is_video = is_wallpaper_mode_video(Some(&wallpaper));
+        let pause_fs = is_pause_on_fullscreen_enabled(Some(&wallpaper));
+        let (changed, fullscreen_flags_changed) = {
             let mut guard = self
                 .wallpaper_state
                 .lock()
                 .map_err(|_| DesktopError::StateLock)?;
             *guard = Some(wallpaper);
-            self.wallpaper_transparent
+            let transparent_changed = self
+                .wallpaper_transparent
                 .swap(is_transparent, Ordering::Relaxed)
-                != is_transparent
+                != is_transparent;
+            let video_changed =
+                self.wallpaper_is_video.swap(is_video, Ordering::Relaxed) != is_video;
+            let pause_changed =
+                self.pause_on_fullscreen.swap(pause_fs, Ordering::Relaxed) != pause_fs;
+            (transparent_changed, video_changed || pause_changed)
         };
         if changed {
             self.notify_cursor_watcher();
+        }
+        if fullscreen_flags_changed {
+            self.notify_fullscreen_watcher();
         }
         Ok(changed)
     }
@@ -281,6 +361,52 @@ impl AppState {
 
     pub fn store_io_lock(&self) -> Arc<Mutex<()>> {
         Arc::clone(&self.store_io_lock)
+    }
+
+    pub fn try_begin_update_download(&self) -> Result<UpdateDownloadGuard, DesktopError> {
+        if self
+            .update_downloading
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(DesktopError::Update {
+                operation: "concurrent_download",
+                detail: "已有安装包正在下载中，请稍候".to_owned(),
+            });
+        }
+        self.update_cancel.store(false, Ordering::Release);
+        Ok(UpdateDownloadGuard {
+            flag: Arc::clone(&self.update_downloading),
+        })
+    }
+
+    pub fn cancel_update_download(&self) {
+        self.update_cancel.store(true, Ordering::Release);
+    }
+
+    pub fn update_cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.update_cancel)
+    }
+
+    pub fn set_verified_update_installer(
+        &self,
+        installer: VerifiedUpdateInstaller,
+    ) -> Result<(), DesktopError> {
+        let mut guard = self
+            .verified_update_installer
+            .lock()
+            .map_err(|_| DesktopError::StateLock)?;
+        *guard = Some(installer);
+        Ok(())
+    }
+
+    pub fn get_verified_update_installer(
+        &self,
+    ) -> Result<Option<VerifiedUpdateInstaller>, DesktopError> {
+        self.verified_update_installer
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| DesktopError::StateLock)
     }
 
     pub fn set_interactive_config(&self, config: InteractiveHitConfig) -> Result<(), DesktopError> {
@@ -346,6 +472,15 @@ impl AppState {
         Ok(())
     }
 
+    pub fn sync_tray_update_hint(&self, latest_version: Option<&str>) {
+        if let Ok(guard) = self.tray.lock()
+            && let Some(handles) = guard.as_ref()
+            && let Err(err) = handles.set_update_hint(latest_version)
+        {
+            tracing::warn!(%err, "failed to update tray menu update hint");
+        }
+    }
+
     fn update_modes<F>(&self, updater: F) -> Result<DesktopModeState, DesktopError>
     where
         F: FnOnce(&mut DesktopModeState),
@@ -356,6 +491,7 @@ impl AppState {
             *guard
         };
         self.notify_cursor_watcher();
+        self.notify_fullscreen_watcher();
         Ok(snapshot)
     }
 
@@ -555,16 +691,37 @@ pub fn reapply_desktop_layers(app: &AppHandle) -> Result<DesktopModeState, Deskt
 
 /// Spawns a lightweight background watcher that detects fullscreen foreground
 /// applications and notifies the frontend to pause ambient canvas/video rendering.
+/// Sleeps on a `Condvar` with zero wakeups whenever neither particles nor video
+/// wallpaper require fullscreen occlusion monitoring.
 pub fn spawn_fullscreen_watcher(app: AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("cozydesk-fullscreen-watch".to_owned())
         .spawn(move || {
             loop {
-                std::thread::sleep(FULLSCREEN_POLL_INTERVAL);
-
                 let state = app.state::<AppState>();
                 if state.is_shutdown() {
                     break;
+                }
+
+                let (lock, cvar) = &state.fullscreen_wake;
+                let seq_before = lock.lock().map(|g| *g).unwrap_or(0);
+
+                if !state.fullscreen_watch_needed() {
+                    if state.set_fullscreen_occluded(false) {
+                        let payload = FullscreenStatePayload {
+                            is_fullscreen: false,
+                        };
+                        let _ = app.emit(EVENT_FULLSCREEN_STATE_CHANGED, payload);
+                    }
+                    if let Ok(mut guard) = lock.lock() {
+                        while *guard == seq_before && !state.is_shutdown() {
+                            match cvar.wait(guard) {
+                                Ok(next) => guard = next,
+                                Err(_) => return,
+                            }
+                        }
+                    }
+                    continue;
                 }
 
                 let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
@@ -582,6 +739,13 @@ pub fn spawn_fullscreen_watcher(app: AppHandle) {
                     if let Err(err) = app.emit(EVENT_FULLSCREEN_STATE_CHANGED, payload) {
                         tracing::warn!(%err, "failed to emit fullscreen state event");
                     }
+                }
+
+                if let Ok(guard) = lock.lock()
+                    && *guard == seq_before
+                    && !state.is_shutdown()
+                {
+                    let _ = cvar.wait_timeout(guard, FULLSCREEN_POLL_INTERVAL);
                 }
             }
         });
@@ -949,5 +1113,49 @@ mod tests {
             .unwrap();
         state.clear_initial_store_cache().unwrap();
         assert_eq!(state.take_initial_store_cache().unwrap(), None);
+    }
+
+    #[test]
+    fn fullscreen_watch_only_runs_when_particles_or_video_need_it() {
+        let state = AppState::default();
+        // Default: particles enabled + pause_on_fullscreen true -> needed.
+        assert!(state.fullscreen_watch_needed());
+
+        // Turn off particles while wallpaper is static -> not needed (0 wakeups).
+        state
+            .update_modes(|m| {
+                m.particles_enabled = false;
+            })
+            .unwrap();
+        assert!(!state.fullscreen_watch_needed());
+
+        // Switch to builtin video wallpaper -> needed even with particles off.
+        state
+            .set_wallpaper_state(json!({
+                "mode": "builtin",
+                "builtinType": "video",
+                "pauseOnFullscreen": true
+            }))
+            .unwrap();
+        assert!(state.fullscreen_watch_needed());
+
+        // Disable pauseOnFullscreen -> not needed.
+        state
+            .set_wallpaper_state(json!({
+                "mode": "builtin",
+                "builtinType": "video",
+                "pauseOnFullscreen": false
+            }))
+            .unwrap();
+        assert!(!state.fullscreen_watch_needed());
+    }
+
+    #[test]
+    fn update_download_guard_prevents_concurrent_runs_and_releases_on_drop() {
+        let state = AppState::default();
+        let guard = state.try_begin_update_download().unwrap();
+        assert!(state.try_begin_update_download().is_err());
+        drop(guard);
+        assert!(state.try_begin_update_download().is_ok());
     }
 }

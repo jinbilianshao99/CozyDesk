@@ -42,6 +42,12 @@ pub enum DesktopError {
         detail: String,
     },
 
+    #[error("在线更新失败 ({operation}): {detail}")]
+    Update {
+        operation: &'static str,
+        detail: String,
+    },
+
     #[error("Tauri 运行时错误: {0}")]
     Tauri(#[from] tauri::Error),
 }

@@ -1,5 +1,4 @@
 import { memo, useMemo, useState } from "react";
-import { AnimatePresence, motion, type MotionStyle } from "framer-motion";
 import { Eye, EyeOff, RotateCcw, Sparkles } from "lucide-react";
 import { buildModuleTypographyStyle } from "../lib/typographyTypes";
 import { useLocalDay } from "../lib/localDay";
@@ -129,14 +128,11 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
           恢复左上角语录贴片
         </button>
       ) : (
-        <motion.div
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
+        <div
           onDoubleClick={openEditor}
           title="双击可自定义或隐藏语录贴片"
-          style={quoteStyle as MotionStyle}
-          className={`cozy-widget-surface group cursor-text px-3 py-2 transition-all rounded-2xl ${
+          style={quoteStyle}
+          className={`cozy-widget-surface cozy-bar-enter group cursor-text px-3 py-2 transition-all rounded-2xl ${
             !layoutLocked
               ? "border border-dashed border-cozy-peach/65 bg-cozy-paper/75"
               : "bg-cozy-paper/70 border border-cozy-border/45 hover:bg-cozy-paper/85 shadow-journal-sm"
@@ -173,80 +169,74 @@ export const DailyQuoteSticker = memo(function DailyQuoteSticker() {
               strokeLinecap="round"
             />
           </svg>
-        </motion.div>
+        </div>
       )}
 
       {/* Double-click inline editor popover */}
-      <AnimatePresence>
-        {editing && (
-          <motion.div
-            initial={{ opacity: 0, y: 6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.96 }}
-            transition={{ duration: 0.16 }}
-            className="cozy-opaque-popover mt-2 w-[272px] rounded-[18px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-3 flex flex-col gap-2"
-          >
-            <textarea
-              rows={2}
-              maxLength={64}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSave();
-                }
-                if (e.key === "Escape") setEditing(false);
-              }}
-              aria-label="编辑治愈语录"
-              placeholder="写一句暖心短句..."
-              className="w-full resize-none rounded-xl bg-cozy-beige/55 border border-cozy-border px-2.5 py-1.5 text-xs text-cozy-cocoa placeholder:text-cozy-latte focus:outline-none focus:border-cozy-peach select-text"
-            />
-            <div className="flex items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={handleResetDaily}
-                  title="恢复今日默认语录"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cozy-beige hover:bg-cozy-sakura/55 border border-cozy-border text-[10px] text-cozy-cocoa"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  每日默认
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateQuote({ hidden: true });
-                    setEditing(false);
-                  }}
-                  title="隐藏语录贴片"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cozy-paper hover:bg-cozy-coral/12 border border-cozy-border text-[10px] text-cozy-latte hover:text-cozy-coral"
-                >
-                  <EyeOff className="w-3 h-3" />
-                  隐藏
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setEditing(false)}
-                  className="px-2 py-1 rounded-lg text-[10px] text-cozy-latte hover:text-cozy-cocoa"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  className="px-2.5 py-1 rounded-lg bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[10px] font-semibold"
-                >
-                  保存
-                </button>
-              </div>
+      {editing && (
+        <div
+          className="cozy-opaque-popover cozy-pop-enter mt-2 w-[272px] rounded-[18px] bg-cozy-paper border-[1.5px] border-cozy-peach/65 shadow-journal p-3 flex flex-col gap-2"
+        >
+          <textarea
+            rows={2}
+            maxLength={64}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                handleSave();
+              }
+              if (e.key === "Escape") setEditing(false);
+            }}
+            aria-label="编辑治愈语录"
+            placeholder="写一句暖心短句..."
+            className="w-full resize-none rounded-xl bg-cozy-beige/55 border border-cozy-border px-2.5 py-1.5 text-xs text-cozy-cocoa placeholder:text-cozy-latte focus:outline-none focus:border-cozy-peach select-text"
+          />
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleResetDaily}
+                title="恢复今日默认语录"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cozy-beige hover:bg-cozy-sakura/55 border border-cozy-border text-[10px] text-cozy-cocoa"
+              >
+                <RotateCcw className="w-3 h-3" />
+                每日默认
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateQuote({ hidden: true });
+                  setEditing(false);
+                }}
+                title="隐藏语录贴片"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cozy-paper hover:bg-cozy-coral/12 border border-cozy-border text-[10px] text-cozy-latte hover:text-cozy-coral"
+              >
+                <EyeOff className="w-3 h-3" />
+                隐藏
+              </button>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="px-2 py-1 rounded-lg text-[10px] text-cozy-latte hover:text-cozy-cocoa"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                className="px-2.5 py-1 rounded-lg bg-cozy-peach hover:bg-cozy-coral text-cozy-paper text-[10px] font-semibold"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });
